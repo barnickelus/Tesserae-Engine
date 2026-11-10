@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tesserae": {
+      "command": "node",
+      "args": ["mcp/server.mjs"]
+    }
+  }
+}

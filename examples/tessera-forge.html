@@ -254,6 +254,7 @@
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { connectBridge } from './lib/mcp-bridge.js';
 
     /* ══════════════════════════════════════════════════════════════════════
        1. THE REGISTRY
@@ -1876,6 +1877,49 @@ Spawned objects currently present: ${spawned.size ? [...spawned.keys()].join(', 
         return { x0, y0, x1, y1, W, H };
       }
     };
+
+    /* The third way to drive it: from outside, over MCP (mcp/server.mjs).
+       Open this page with ?mcp and an agent can read the registry, apply
+       patches, undo, and — through a separate, separately-permissioned tool —
+       spawn. Same applyPatch, same history, same log as the panel: a patch
+       from Claude-over-MCP shows up here with an undo button like any other.
+       Spawn ops are refused on the patch verb; the MCP client's own approval
+       prompt (which shows the code) is what stands in for "run it". */
+    connectBridge({
+      name: 'tessera-forge', renderer, scene, camera, controls,
+      commands: {
+        'forge.schema': () => ({ keys: SCHEMA, rebuildKeys: [...REBUILD] }),
+        'forge.state': ({ all = false } = {}) => ({
+          params: all ? { ...P } : Object.fromEntries(Object.keys(SCHEMA).filter(k => P[k] !== SCHEMA[k].def).map(k => [k, P[k]])),
+          spawned: [...spawned.keys()],
+          history: history.map(h => h.label),
+          subjectOnScreen: window.forge.projectSubject(),
+        }),
+        'forge.patch': ({ ops, label = 'patch', note, allowSpawn = false } = {}) => {
+          if (!Array.isArray(ops)) throw new Error('ops must be an array of { op, key, value } objects');
+          if (!allowSpawn && ops.some(o => o && o.op === 'spawn')) throw new Error('spawn ops are not accepted here — use the forge_spawn tool, which shows the code for approval');
+          const depth = history.length;
+          const r = applyPatch(ops, label);
+          logPatch(label, 'Claude · MCP', ops, r, note);
+          const h = history.length > depth ? history[history.length - 1] : null;
+          return {
+            touched: r.touched,
+            rejected: r.notes.filter(n => n.err).map(n => n.t),
+            changed: h ? Object.fromEntries(Object.keys(h.before).map(k => [k, { from: h.before[k], to: P[k] }])) : {},
+            spawned: h ? h.added : [],
+            removed: h ? h.removed.map(x => x.id) : [],
+            historyDepth: history.length,
+          };
+        },
+        'forge.undo': ({ steps = 1 } = {}) => {
+          const undone = [];
+          for (let i = 0; i < steps; i++) { const h = undo(); if (!h) break; undone.push(h.label); }
+          rebuildParamPane();
+          if (undone.length) log(`Claude · MCP undid: ${undone.join(', ')}`, 'ok');
+          return { undone, historyDepth: history.length };
+        },
+      },
+    });
 
     resize();
     syncScene();
