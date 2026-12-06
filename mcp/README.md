@@ -65,6 +65,7 @@ the deployed site never tries.
 | `forge_apply_patch` | Typed ops: `set`, `nudge`, `reset`, `remove`. Checked one op at a time, and each patch is one undo step. `screenshot:true` returns the result in the same call |
 | `forge_undo` | Undo the last N patches or spawns exactly |
 | `forge_spawn` | Run generated JS to add geometry no key can express, in its own group |
+| `blend` | A `.tess` scene in headless Blender (Cycles): `info`, `check`, `set`, `frame`, `render`. Answers in numbers (exposure; each object's share of the frame, box, brightness, blur) rather than a picture. See [`blend/README.md`](../blend/README.md) |
 
 Try asking Claude: *"Open the forge scene, make it look like a stormy night,
 and keep adjusting until the silhouette still reads clearly. Show me the

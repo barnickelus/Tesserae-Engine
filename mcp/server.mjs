@@ -380,6 +380,31 @@ tool('forge_spawn', {
   return ok(...out);
 });
 
+// Blender, the lean way: blend/tess.py builds a .tess scene in headless Blender and answers in numbers (see blend/README.md).
+tool('blend', {
+  title: 'Blender scene (tess)',
+  description: 'Work on a .tess scene for headless Blender (Cycles). cmd: info (kits, lines, materials; args: [kit] or ["mats"]) · check · set (args: edits like "cam.lens=50", "stick.watts+=2") · frame (where each object lands and how sharp; no render) · render (args: e.g. ["--draft"], ["--pass","room"], ["--with","cam.lens=35"]). render returns exposure, and per object its share of the frame, box, brightness and blur, not an image; set image:true to get the picture as well.',
+  inputSchema: {
+    cmd: z.enum(['info', 'check', 'set', 'frame', 'render']),
+    scene: z.string().optional().describe('Path of the .tess file (repo-relative or absolute). Not needed for info.'),
+    args: z.array(z.string()).default([]),
+    image: z.boolean().default(false).describe('render only: also return the picture (about 1.5k tokens)'),
+  },
+  annotations: { openWorldHint: false },
+}, async ({ cmd, scene, args = [], image = false }) => {
+  const { execFile } = await import('node:child_process');
+  const argv = [path.join(ROOT, 'blend', 'tess.py'), cmd, ...(scene ? [path.resolve(ROOT, scene)] : []), ...args];
+  const res = await new Promise((resolve) => execFile(process.env.TESS_PYTHON || 'python3', argv, { cwd: ROOT, timeout: 3600e3, maxBuffer: 1 << 24 },
+    (err, stdout, stderr) => resolve({ err, stdout, stderr })));
+  if (res.err) throw new Error((res.stderr || res.stdout || String(res.err)).trim());
+  const out = [text(res.stdout.trim())];
+  if (image && cmd === 'render') {
+    const m = res.stdout.match(/^ok (\S+\.png)/m);
+    if (m) out.push({ type: 'image', data: fs.readFileSync(path.resolve(ROOT, m[1])).toString('base64'), mimeType: 'image/png' });
+  }
+  return ok(...out);
+});
+
 /* ── 5. Start ─────────────────────────────────────────────────────────────── */
 
 async function listen(port, tries) {

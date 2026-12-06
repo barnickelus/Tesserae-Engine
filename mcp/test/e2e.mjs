@@ -46,8 +46,21 @@ let port, pageId, litBytes;
 
 await check('lists every tool', async () => {
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(t => t.name).sort(), ['forge_apply_patch', 'forge_get_schema', 'forge_get_state', 'forge_spawn', 'forge_undo',
+  assert.deepEqual(tools.map(t => t.name).sort(), ['blend', 'forge_apply_patch', 'forge_get_schema', 'forge_get_state', 'forge_spawn', 'forge_undo',
     'page_logs', 'scene_close', 'scene_graph', 'scene_open', 'scene_pages', 'scene_screenshot', 'scene_stats', 'scene_view']);
+});
+
+await check('blend: lists the kits, checks a scene, and answers a typo in one line', async () => {
+  const info = (await call('blend', { cmd: 'info' })).content[0].text;
+  assert.match(info, /^  quill len=0\.30 vane=feather/m);
+  const ok = (await call('blend', { cmd: 'check', scene: 'blend/scenes/first-sight-a.tess' })).content[0].text;
+  assert.match(ok, /^ok: .*3 book/);
+  const tmp = path.join(here, 'typo.tess');
+  fs.writeFileSync(tmp, 'inkwel at=0,0\ncam lense=50\n');
+  const r = await callRaw('blend', { cmd: 'check', scene: tmp });
+  fs.unlinkSync(tmp);
+  assert.equal(r.isError, true);
+  assert.equal(r.content[0].text, "line 1: unknown kind 'inkwel' (did you mean inkwell?)\nline 2: cam has no 'lense' (did you mean lens?)");
 });
 
 await check('with nothing connected, tools say how to connect instead of failing obscurely', async () => {
