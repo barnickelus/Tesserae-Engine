@@ -57,7 +57,8 @@ edits to one render without saving them. `--draft` renders at a quarter of the
 size and 16 samples.
 
 The same five commands are one MCP tool, `blend`, in the Tesserae MCP server
-(`mcp/server.mjs`), for clients without a shell.
+(`mcp/server.mjs`), for clients without a shell; set `TESS_BLENDER` in the
+server's environment.
 
 ### What a render says
 
@@ -148,10 +149,12 @@ above, rendered through tess, and compared with the original.
 all 32 meshes with their modifiers (to 0.1 mm), every node value of every
 material, the three lights, the camera, the world and every render setting.
 Rendered at the original's settings (1600×900, 96 samples), the two light
-passes differ from the original script's by an average of 0.10/255 (at
-400×225, 32 samples). That is Cycles' own run-to-run jitter: rendering the
-original script twice differs by 0.08/255. The renders take the same time (85 s and 81 s against
-86 s and 84 s), because Blender does the same work.
+passes differ from the original script's saved ones by an average of
+0.010/255 (candle; worst pixel 5.4/255) and 0.0002/255 (room; worst 0.34/255).
+That is within Cycles' own run-to-run jitter: rendering the original script
+again differs from its saved candle pass by 0.042/255 (worst 14.6/255). The
+renders take about the same time (85–93 s a pass against 84–86 s), because
+Blender does the same work.
 
 The rebuild turned up two things the script did without saying so. Its
 `box()` helper called `transform_apply(scale=True)`, which applies location
