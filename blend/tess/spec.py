@@ -10,11 +10,12 @@ class P:
 
 
 class Kind:
-    """A kind of line: `render`, `light`, a kit such as `page`. `anchors` are the named points other lines may refer to."""
+    """A kind of line: `render`, `light`, a kit such as `page`. `anchors` are the named points other lines may refer to.
+    `live` names a kit's own parameters that can be keyed without rebuilding it (param -> setter, in Blender)."""
 
-    def __init__(self, name, doc, params, anchors=(), build=None, role="kit", singleton=False):
+    def __init__(self, name, doc, params, anchors=(), build=None, role="kit", singleton=False, live=None):
         self.name, self.doc, self.params, self.anchors = name, doc, params, tuple(anchors)
-        self.build, self.role, self.singleton = build, role, singleton
+        self.build, self.role, self.singleton, self.live = build, role, singleton, live or {}
 
 
 # Every kit takes these as well as its own.
@@ -45,7 +46,8 @@ CORE = {
         "bounces": P("int", "6"),
         "clamp": P("num", "6", "indirect sample clamp; 0 = none"),
         "depth": P("enum:8|16", "8", "PNG bit depth"),
-        "frame": P("int", "1"),
+        "frame": P("int", "1", "the frame a still is taken at, when the scene has keys"),
+        "fps": P("int", "24", "frames a second, for a film"),
     }, role="render", singleton=True),
     "world": Kind("world", "the light from everywhere else", {
         "color": P("color", "#0E1116"),
@@ -82,6 +84,11 @@ CORE = {
         "cone": P("num", "45", "spot: degrees"),
         "group": P("str", None),
     }, role="light"),
+    "key": Kind("key", "animation: one setting over time.  key NAME.PARAM FRAME=VALUE FRAME=VALUE ... [ease=inout]"
+                       "  e.g. key cam.at 1=0,-1,0.4 120=0,-0.8,0.35 ease=inout", {
+        "ease": P("enum:inout|linear|in|out|smooth|step", "inout",
+                  "between keys: inout eases both ends of each step; smooth runs one curve through them all; step holds"),
+    }, role="key"),
     "cam": Kind("cam", "the camera", {
         "at": P("at", "0,-1,0.4"),
         "look": P("point", "0,0,0"),
@@ -90,4 +97,13 @@ CORE = {
         "focus": P("focus", None, "an anchor or a distance in metres; default the look point"),
         "roll": P("num", "0", "degrees"),
     }, role="cam"),
+}
+
+
+# What a `key` line may change: these move or relight without rebuilding anything (a kit's `live` adds its own).
+KEYABLE = {
+    "cam": ("at", "look", "lens", "f", "focus", "roll"),
+    "light": ("at", "look", "watts", "color"),
+    "world": ("strength", "color"),
+    "kit": ("at", "rot", "scale"),
 }

@@ -12,12 +12,14 @@
       &pass=<name>      a light-group pass from the scene (only=/without= groups)
       &light=live       ignore baked light maps and light the scene in real time
       &env=off          no reflections (and, live, no first bounce) captured from the lit scene itself
+      &frame=N          a scene with keys: show frame N (else its render frame; ▶ play runs the shot)
       &still            draw one frame at the scene's own size (headless renders: tools/tess-three.mjs)
 
     Light: Cycles' watts in three.js units (point and spot P/4π candela, area P/πA nits, the sky π·strength
     ambient), checked against Cycles on a white plane. Baked: Cycles' diffuse light (direct and bounced) as
     light maps, with the live lights keeping only their highlights. Look: Blender's own view transform and
     look, sampled into a 3D table by the export, applied to the linear frame here, so AgX is Blender's AgX.
+    Motion: a scene with `key` lines carries every frame's camera, lights and keyed objects (&frame=N; ▶ play).
     Depth of field: Cycles' thin lens (the camera's f-stop and focus) as a gather blur on the linear frame (&dof=off).
     Not here: area-light shadows (live), subsurface scattering, translucency.
   -->
@@ -116,16 +118,19 @@ async function main() {
   const sky = live(meta.world.group) ? meta.world.strength : 0;
   scene.background = wc.clone().multiplyScalar(sky);
   const envOn = q.get('env') !== 'off';
-  if (sky > 0 && !baked && !envOn) scene.add(new THREE.AmbientLight(wc, Math.PI * sky));   // with env, the capture holds the sky
+  const ambient = !baked && !envOn ? new THREE.AmbientLight(wc, Math.PI * sky) : null;   // with env, the capture holds the sky
+  if (ambient) scene.add(ambient);
   RectAreaLightUniformsLib.init();
   const lights = [];
+  const intensity = (L, w) => L.type === 'point' || L.type === 'spot' ? (w / (4 * Math.PI)) * (1 - (L.glow_shade || 0))   // less what its own glow hides in Cycles
+    : L.type === 'area' ? w / (Math.PI * L.size[0] * L.size[1]) : w;
   for (const L of meta.lights) {
     if (!live(L.group)) continue;
     const col = new THREE.Color().setRGB(...L.color);
     const pos = new THREE.Vector3().fromArray(L.pos), dirv = new THREE.Vector3().fromArray(L.dir);
     let l;
     if (L.type === 'point' || L.type === 'spot') {
-      const I = (L.watts / (4 * Math.PI)) * (1 - (L.glow_shade || 0));   // less what its own glow hides in Cycles
+      const I = intensity(L, L.watts);
       l = L.type === 'point' ? new THREE.PointLight(col, I, 0, 2) : new THREE.SpotLight(col, I, 0, L.cone / 2, L.blend, 2);
       l.castShadow = true;
       l.shadow.mapSize.set(1024, 1024);
@@ -135,14 +140,14 @@ async function main() {
       if (l.isSpotLight) { l.target.position.copy(pos).add(dirv); scene.add(l.target); }
     } else if (L.type === 'area') {
       const [w, h] = L.size;
-      l = new THREE.RectAreaLight(col, L.watts / (Math.PI * w * h), w, h);
+      l = new THREE.RectAreaLight(col, intensity(L, L.watts), w, h);
     } else if (L.type === 'sun') {
       l = new THREE.DirectionalLight(col, L.watts);
       l.target.position.copy(pos).add(dirv); scene.add(l.target);
     } else continue;
     l.position.copy(pos);
     if (l.isRectAreaLight) { l.up.fromArray(L.up); l.lookAt(pos.clone().add(dirv)); }
-    l.name = L.name;
+    l.name = L.name; l.userData.L = L;
     scene.add(l); lights.push(l);
   }
 
@@ -187,16 +192,19 @@ async function main() {
   }
 
   // ---- reflections and a first bounce, from the scene itself: the lit room captured once around the look point
-  if (envOn) {
+  const envAt = [...cam.target];                          // one place for the whole shot: a moving camera must not move the light
+  function capture() {
     const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
     const cc = new THREE.CubeCamera(0.01, 200, cube);
-    cc.position.fromArray(cam.target);
+    cc.position.fromArray(envAt);
     renderer.shadowMap.needsUpdate = true;
+    const old = scene.environment; scene.environment = null;
     cc.update(renderer, scene);
     const pm = new THREE.PMREMGenerator(renderer);
     scene.environment = pm.fromCubemap(cube.texture).texture;
-    pm.dispose(); cube.dispose();
+    pm.dispose(); cube.dispose(); if (old) old.dispose();
   }
+  if (envOn) capture();
 
   // ---- the look: the linear frame through Blender's own view transform
   const rt = new THREE.WebGLRenderTarget(W * renderer.getPixelRatio(), H * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
@@ -206,8 +214,10 @@ async function main() {
   rtTap.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
   rtTap.depthTexture.type = THREE.UnsignedIntType;
   // Depth of field as Cycles' thin lens: blur diameter in pixels = k |d - s| / d, d the depth along the camera's axis
-  const lensF = cam.lens / 1000, dofOn = !!cam.f && q.get('dof') !== 'off';
-  const cocK = dofOn ? (lensF * lensF / (cam.f * (cam.focus - lensF))) / (cam.sensor / 1000) : 0;   // per pixel of width
+  const anim = meta.anim, track = (k) => anim && anim.tracks[k];
+  const dofOn = !!(track('camera.f') ? Math.max(...track('camera.f')) : cam.f) && q.get('dof') !== 'off';
+  const coc = (c) => dofOn && c.f ? ((c.lens / 1000) ** 2 / (c.f * (c.focus - c.lens / 1000))) / (c.sensor / 1000) : 0;   // per pixel of width
+  let cocK = coc(cam);
   const lutPath = meta.looks && meta.looks.tables[look];
   if (look !== 'standard' && !lutPath) throw new Error(`no colour table for the look "${look}" (export the scene again)`);
   const lut = lutPath ? await loadLut(dir + lutPath, meta.looks.n) : null;
@@ -321,9 +331,51 @@ async function main() {
   }
   window.tessMeasure = measure;
 
+  // ---- motion: the keys, sampled per frame by the export (the same numbers Cycles rendered)
+  const roots = {};
+  gltf.scene.traverse((o) => { if (o.userData.tess_root) roots[o.userData.tess_root] = o; });
+  function setFrame(n) {
+    if (!anim) return false;
+    const i = Math.max(0, Math.min(anim.end - anim.start, Math.round(n) - anim.start));
+    const T = anim.tracks, v = (k) => T[k] && T[k][i];
+    let lit = false;
+    for (const k of ['pos', 'target', 'up', 'lens', 'f', 'focus']) if (v('camera.' + k) !== undefined) cam[k] = v('camera.' + k);
+    camera.position.fromArray(cam.pos); camera.up.fromArray(cam.up); camera.lookAt(...cam.target); fit();
+    cocK = coc(cam); finish.uniforms.cocK.value = cocK * rt.width; finish.uniforms.focus.value = cam.focus;
+    if (controls) controls.target.fromArray(cam.target);
+    for (const l of lights) {
+      const L = l.userData.L, at = (k) => v(`light.${L.name}.${k}`);
+      if (at('watts') !== undefined) { l.intensity = intensity(L, at('watts')); lit = true; }
+      if (at('color')) { l.color.setRGB(...at('color')); lit = true; }
+      if (at('pos') || at('dir')) {
+        const pos = new THREE.Vector3().fromArray(at('pos') || L.pos), d = new THREE.Vector3().fromArray(at('dir') || L.dir);
+        l.position.copy(pos); lit = true;
+        if (l.target) l.target.position.copy(pos).add(d);
+        if (l.isRectAreaLight) { l.up.fromArray(at('up') || L.up); l.lookAt(pos.clone().add(d)); }
+      }
+    }
+    for (const [name, o] of Object.entries(roots)) {
+      const p = v(`root.${name}.pos`), r = v(`root.${name}.quat`), sc = v(`root.${name}.scale`);
+      if (p) o.position.fromArray(p); if (r) o.quaternion.fromArray(r); if (sc) o.scale.fromArray(sc);
+      if (p || r || sc) lit = true;
+    }
+    if (v('world.color') || v('world.strength') !== undefined) {
+      const c = new THREE.Color().setRGB(...(v('world.color') || meta.world.color));
+      const st = live(meta.world.group) ? (v('world.strength') ?? meta.world.strength) : 0;
+      scene.background = c.clone().multiplyScalar(st);
+      if (ambient) { ambient.color.copy(c); ambient.intensity = Math.PI * st; }
+      lit = true;
+    }
+    if (lit && envOn) capture();                           // what moved or changed is in the reflections too
+    return true;
+  }
+  window.tessFrame = (n) => { setFrame(n); draw(); };
+  window.tessAnim = anim ? { start: anim.start, end: anim.end, fps: anim.fps } : null;
+
   // ---- go
   const what = `${sceneBase.split('/').pop()} · ${baked ? 'baked light' : 'live light'}${envOn ? ' + scene env' : ''}${passName ? ' · pass ' + passName : ''} · ${look}`;
   document.querySelector('#what').textContent = what;
+  if (q.has('frame')) setFrame(+q.get('frame'));
   draw();
   if (still) { window.tessReady = true; return; }
 
@@ -336,14 +388,23 @@ async function main() {
   link('all light', { pass: null }, !passName);
   for (const p of Object.keys(meta.passes)) link('pass ' + p, { pass: p, light: 'live' }, passName === p);
   if (Object.keys(maps).length) link(baked ? 'baked ✓' : 'baked', { light: baked ? 'live' : null, pass: null }, baked);
-  const controls = new OrbitControls(camera, renderer.domElement);
+  var controls = new OrbitControls(camera, renderer.domElement);
   controls.target.fromArray(cam.target); controls.update();
+  let playing = null;                                      // the shot's keys, played at its frame rate
+  if (anim) {
+    const b = document.createElement('button'); b.textContent = '▶ play';
+    b.onclick = () => { playing = playing ? null : performance.now(); b.textContent = playing ? '■ stop' : '▶ play'; };
+    btns.appendChild(b);
+  }
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; fit();
     const pr = renderer.getPixelRatio(); rt.setSize(innerWidth * pr, innerHeight * pr); rtTap.setSize(innerWidth * pr, innerHeight * pr);
     finish.uniforms.texel.value.set(1 / rt.width, 1 / rt.height); finish.uniforms.cocK.value = cocK * rt.width;
   });
-  renderer.setAnimationLoop(() => { controls.update(); draw(); });
+  renderer.setAnimationLoop(() => {
+    if (playing) setFrame(anim.start + (((performance.now() - playing) / 1000 * anim.fps) % (anim.end - anim.start + 1)));
+    controls.update(); draw();
+  });
   window.tessReady = true;
 }
 

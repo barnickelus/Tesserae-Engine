@@ -288,6 +288,38 @@ def describe(state, lines):
     return out
 
 
+def motion(state):
+    """Per frame, what the keys move, in three.js terms: the camera, the lights, the keyed objects' roots and the sky.
+    Series that never change are left out. Ends with the scene back at its still frame."""
+    from .scene import animate
+    from . import anim
+    sp = anim.span(state["keys"])
+    if not sp: return None
+    keyed = {k["v"]["target"] for k in state["keys"]}
+    roots = {n: state["base"][n][2] for n in keyed if state["base"].get(n, ("",))[0] == "kit"}
+    sc = bpy.context.scene; bg = sc.world.node_tree.nodes["Background"]
+    cols = {}
+    def put(k, v): cols.setdefault(k, []).append([round(x, 5) for x in v] if isinstance(v, (list, tuple)) else round(v, 5))
+    for f in range(sp[0], sp[1] + 1):
+        animate(state, f)
+        cam = state["cam"]; mw = cam.matrix_world; c = cam.data
+        put("camera.pos", yup(mw.translation)); put("camera.target", yup(mw.translation + mw.to_3x3() @ Vector((0, 0, -1))))
+        put("camera.up", yup(mw.to_3x3() @ Vector((0, 1, 0)))); put("camera.lens", c.lens)
+        put("camera.f", c.dof.aperture_fstop if c.dof.use_dof else 0); put("camera.focus", c.dof.focus_distance)
+        for o in state["lights"]:
+            m = o.matrix_world
+            put(f"light.{o.name}.pos", yup(m.translation)); put(f"light.{o.name}.dir", yup(m.to_3x3() @ Vector((0, 0, -1))))
+            put(f"light.{o.name}.up", yup(m.to_3x3() @ Vector((0, 1, 0))))
+            put(f"light.{o.name}.watts", o.data.energy); put(f"light.{o.name}.color", list(o.data.color))
+        for n, o in roots.items():
+            q = o.matrix_world.to_quaternion(); s_ = o.matrix_world.to_scale(); t = o.matrix_world.translation
+            put(f"root.{n}.pos", yup(t)); put(f"root.{n}.quat", [q.x, q.z, -q.y, q.w]); put(f"root.{n}.scale", [s_.x, s_.z, s_.y])
+        put("world.color", list(bg.inputs[0].default_value)[:3]); put("world.strength", bg.inputs[1].default_value)
+    animate(state, state["render"]["frame"])
+    tracks = {k: v for k, v in cols.items() if any(x != v[0] for x in v)}
+    return {"start": sp[0], "end": sp[1], "fps": state["render"].get("fps", 24), "tracks": tracks}
+
+
 def export(state, lines, job):
     """Write the GLB (unless only the description is wanted), the light maps (with bake) and the description."""
     t0 = time.time()
@@ -342,6 +374,10 @@ def export(state, lines, job):
     else:
         old = json.load(open(base + ".three.json"))
         for k in ("glb", "lightmaps", "hash"): meta[k] = old.get(k)
+    meta["anim"] = motion(state)
+    if meta["anim"] and meta.get("lightmaps"):
+        moved = sorted({k.split(".")[1] for k in meta["anim"]["tracks"] if k.startswith(("root.", "light."))})
+        if moved: log.append(f"note: {', '.join(moved)} move or change over the shot, but the light maps hold frame {state['render']['frame']}'s light")
     json.dump(meta, open(base + ".three.json", "w"), indent=1)
     return {"glb": base + ".glb", "json": base + ".three.json", "lightmaps": len(meta.get("lightmaps") or {}),
             "s": round(time.time() - t0, 1), "log": log}

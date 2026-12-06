@@ -161,3 +161,48 @@ class Three(unittest.TestCase):
             with self.assertRaises(TessError) as e:
                 t.main(["render", path] + args)
             self.assertIn(want, str(e.exception))
+
+
+class Keys(unittest.TestCase):
+    """Animation: key lines, their in-betweens and the frames a film covers."""
+
+    def test_in_betweens(self):
+        from tess import anim
+        tr = [(1, 0.0), (11, 10.0)]
+        self.assertEqual(anim.sample(tr, -5), 0.0)                              # holds before the first key
+        self.assertEqual(anim.sample(tr, 50), 10.0)                             # and after the last
+        self.assertAlmostEqual(anim.sample(tr, 6, "linear"), 5.0)
+        self.assertAlmostEqual(anim.sample(tr, 6, "inout"), 5.0)                # eased, but halfway is halfway
+        self.assertLess(anim.sample(tr, 3, "inout"), anim.sample(tr, 3, "linear"))
+        self.assertEqual(anim.sample(tr, 10.9, "step"), 0.0)
+        self.assertEqual(anim.sample([(1, [0, 0, 0]), (3, [2, 4, 6])], 2, "linear"), [1, 2, 3])
+        sm = [(1, 0.0), (2, 1.0), (3, 0.0)]
+        self.assertAlmostEqual(anim.sample(sm, 2, "smooth"), 1.0)               # smooth passes through every key
+        self.assertEqual(anim.span([{"v": {"keys": [[5, 0], [40, 1]]}}, {"v": {"keys": [[1, 2]]}}]), (1, 40))
+
+    def test_key_lines_read_as_their_target(self):
+        lines = lang.load(SCENE + "\nkey cam.at 1=-0.1,-0.98,0.4 96=0,-0.7,0.3\nkey cam.focus 1=quill.neck 60=page.center"
+                                  "\nkey stick.watts 1=7 9=6 ease=smooth")
+        by = {l.name: l for l in lines}
+        self.assertEqual(by["cam.at"].v["keys"], [[1, [-0.1, -0.98, 0.4]], [96, [0.0, -0.7, 0.3]]])
+        self.assertEqual(by["cam.at"].v["ease"], "inout")
+        self.assertEqual(by["cam.focus"].v["keys"][1][1], {"ref": "page", "anchor": "center"})
+        self.assertEqual(by["stick.watts"].v["ease"], "smooth")
+
+    def test_key_errors_say_what_would_work(self):
+        for line, want in (("key cam.att 1=0,0,0", "did you mean at"), ("key lamp.at 1=0,0", "no 'lamp'"), ("key candle.at 1=0,0", "keyable: nothing"),
+                           ("key stick.candle 1=0.2 9=0.1", "can't be keyed"), ("key cam.lens 1=35 1=50", "keyed twice"),
+                           ("key cam.lens a=35", "not a frame"), ("key cam.lens", "no keys"),
+                           ("key cam.focus 1=quill.nib 9=1", "has no anchor 'nib'"), ("key cam.lens 1=35 9=wide", "expected"),
+                           ("key cam.at 1=0,0,0 9=page.center", "same sort"), ("key cam.lens 1=35 ease=bouncy", "ease=bouncy")):
+            self.assertIn(want, errors(SCENE + "\n" + line), line)
+        self.assertIn("put all its keys on one line", errors(SCENE + "\nkey cam.lens 1=35\nkey cam.lens 9=50"))
+
+    def test_frames_and_the_cache(self):
+        t = Three().cli()
+        lines = lang.load(SCENE + "\nkey cam.lens 10=35 50=50")
+        self.assertEqual(t.frame_list(None, None, lines), list(range(10, 51)))
+        self.assertEqual(t.frame_list("1-10", "4", lines), [1, 5, 9, 10])        # always ends on the last frame
+        self.assertEqual(t.scene_hash(lines, False), t.scene_hash(lang.load(SCENE), False))   # keys move, the GLB stays
+        self.assertNotEqual(t.scene_hash(lines, True), t.scene_hash(lang.load(SCENE), True))  # but light maps hold one frame
+        with self.assertRaises(TessError): t.frame_list(None, None, lang.load(SCENE))

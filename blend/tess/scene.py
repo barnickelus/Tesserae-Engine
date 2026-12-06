@@ -166,20 +166,22 @@ def bbox(objs):
     return lo, hi
 
 
-def build(lines, pass_name=None):
+def build(lines, pass_name=None, at_frame=None):
     by = {l["name"]: l for l in lines}
     r = dict(next((l["v"] for l in lines if l["kind"] == "render"), None) or {})
     if not r:
         from .lang import value
         from .spec import CORE
         r = {k: value(p.type, p.default) for k, p in CORE["render"].params.items() if p.default is not None}
+    if at_frame is not None: r["frame"] = at_frame
     pas = by[pass_name]["v"] if pass_name else {}
     if pass_name and by.get(pass_name, {}).get("kind") != "pass":
         raise Where(f"no pass '{pass_name}'")
     for k in ("look", "exposure", "depth", "samples", "res"):
         if pas.get(k) is not None: r[k] = pas[k]
     sc = setup(r)
-    state = {"render": r, "inst": {}, "anchors": {}, "lights": [], "cam": None, "world_group": None}
+    state = {"render": r, "inst": {}, "anchors": {}, "lights": [], "cam": None, "world_group": None,
+             "keys": [l for l in lines if l["kind"] == "key"], "base": {}, "live": None}
     mats = Mats({l["name"]: l["v"] for l in lines if l["kind"] == "mat"})
 
     wv = next((l["v"] for l in lines if l["kind"] == "world"), {"color": C.srgb("#0E1116"), "strength": 0.02})
@@ -187,6 +189,7 @@ def build(lines, pass_name=None):
     bg = world.node_tree.nodes["Background"]
     bg.inputs[0].default_value = tuple(wv["color"]) + (1.0,); bg.inputs[1].default_value = wv["strength"]
     state["world_group"] = wv.get("group")
+    state["base"]["world"] = ("world", dict(wv), bg)
 
     index = 0
     for l in lines:                                            # kits, in file order (references point upward)
@@ -203,6 +206,7 @@ def build(lines, pass_name=None):
             root.location = at
             root.rotation_euler = Euler([math.radians(a) for a in v["rot"]])
             root.scale = (v["scale"],) * 3
+            root["tess_root"] = l["name"]
             b = Builder(sc, l["name"], v, root, index, mats)
             local = KITS[l["kind"]].build(b, v) or {}
             bpy.context.view_layer.update()
@@ -216,6 +220,7 @@ def build(lines, pass_name=None):
             state["anchors"][l["name"]] = an
             state["inst"][l["name"]] = {"index": index, "parts": b.parts, "lights": b.lights, "group": v.get("group"), "kind": l["kind"]}
             state["lights"] += b.lights
+            state["base"][l["name"]] = ("kit", dict(v, at=list(at)), root)
         except Exception as e:
             raise Where(f"line {l['line']} ({l['name']}): {type(e).__name__}: {e}")
 
@@ -238,28 +243,76 @@ def build(lines, pass_name=None):
                 else: o.location = pos
                 if v.get("group"): o["tess_group"] = v["group"]
                 state["lights"].append(o)
+                state["base"][l["name"]] = ("light", dict(v), o)
             elif l["kind"] == "cam":
-                c = bpy.data.cameras.new(l["name"]); c.lens = v["lens"]; c.sensor_width = 36
+                c = bpy.data.cameras.new(l["name"]); c.sensor_width = 36
                 o = bpy.data.objects.new(l["name"], c); sc.collection.objects.link(o); sc.camera = o
-                pos, tgt = point(state, v["at"]), point(state, v["look"])
-                track(o, pos, tgt, v["roll"])
-                fd = v.get("focus")
-                dist = fd if isinstance(fd, (int, float)) else ((point(state, fd) if fd else tgt) - pos).length
-                c.dof.use_dof = v["f"] > 0; c.dof.aperture_fstop = v["f"] or 2.8; c.dof.focus_distance = dist
+                place_cam(state, o, v)
                 state["cam"] = o
+                state["base"][l["name"]] = ("cam", dict(v), o)
         except Exception as e:
             raise Where(f"line {l['line']} ({l['name']}): {type(e).__name__}: {e}")
     if state["cam"] is None:
         raise Where("no camera")
     if pas.get("only") or pas.get("without"):
         gate(state, pas.get("only"), pas.get("without"))
+    if state["keys"]:
+        animate(state, r["frame"])
     bpy.context.view_layer.update()
     return sc, state
+
+
+def place_cam(state, o, v):
+    c = o.data; c.lens = v["lens"]
+    pos, tgt = point(state, v["at"]), point(state, v["look"])
+    track(o, pos, tgt, v["roll"])
+    fd = v.get("focus")
+    dist = fd if isinstance(fd, (int, float)) else ((point(state, fd) if fd else tgt) - pos).length
+    c.dof.use_dof = v["f"] > 0; c.dof.aperture_fstop = v["f"] or 2.8; c.dof.focus_distance = dist
+
+
+def animate(state, f):
+    """Set every keyed setting to its value at frame f. Anchors stay where the scene put them."""
+    from . import anim
+    over = {}
+    for k in state["keys"]:
+        kv = k["v"]
+        track_ = [(fr, list(point(state, val)) if isinstance(val, dict) else val) for fr, val in kv["keys"]]
+        over.setdefault(kv["target"], {})[kv["param"]] = anim.sample(track_, f, kv["ease"])
+    live = state["live"] or (lambda g: True)
+    for name, ch in over.items():
+        role, base, o = state["base"][name]
+        v = dict(base, **ch)
+        if role == "cam":
+            place_cam(state, o, v)
+        elif role == "light":
+            pos = point(state, v["at"])
+            if v.get("look") is not None: track(o, pos, point(state, v["look"]))
+            else: o.location = pos
+            o.data.energy = v["watts"] if live(v.get("group")) else 0.0
+            o.data.color = tuple(v["color"])
+        elif role == "world":
+            o.inputs[0].default_value = tuple(v["color"]) + (1.0,)
+            o.inputs[1].default_value = v["strength"] if live(v.get("group")) else 0.0
+        elif role == "kit":
+            at = list(v["at"])
+            if len(at) == 2: at.append(base["at"][2])
+            o.location = at
+            o.rotation_euler = Euler([math.radians(a) for a in v["rot"]])
+            o.scale = (v["scale"],) * 3
+            inst = state["inst"][name]
+            for pn, setter in KITS[inst["kind"]].live.items():
+                if pn in ch:
+                    setter(inst, ch[pn])
+                    if not live(inst["group"]):
+                        for lo in inst["lights"]: lo.data.energy = 0.0
+    bpy.context.view_layer.update()
 
 
 def gate(state, only, without):
     """A light-group pass: lights, sky and glowing surfaces outside it go dark; a surface that is only glow goes."""
     live = (lambda g: g == only) if only else (lambda g: g != without)
+    state["live"] = live
     sc = bpy.context.scene
     for o in state["lights"]:
         if not live(o.get("tess_group")): o.data.energy = 0.0
@@ -380,22 +433,47 @@ def render(state, out, measure=True):
 
 # ---------------------------------------------------------------- entry
 
+def frames(job):
+    a, b, every = job["frames"]
+    fs = list(range(a, b + 1, every))
+    return fs + [b] if fs[-1] != b else fs
+
+
+def shot(state, out, measure):
+    res = render(state, out, measure=measure)
+    fr = frame(state)
+    for k, row in res.get("obj", {}).items():
+        row["in"] = fr["obj"].get(k, {}).get("in")
+    res["cam"] = fr["cam"]
+    return res
+
+
 def main(job):
     try:
-        sc, state = build(job["lines"], job.get("pass"))
-        if job["cmd"] == "frame":
+        sc, state = build(job["lines"], job.get("pass"), job.get("frame"))
+        cmd = job["cmd"]
+        if cmd == "frame" and job.get("frames"):
+            rows = []
+            for f in frames(job):
+                animate(state, f); rows.append(dict(frame(state), f=f))
+            out = {"frames": rows}
+        elif cmd == "frame":
             out = frame(state)
-        elif job["cmd"] == "export":
+        elif cmd == "export":
             from .export import export
             fr = frame(state)
             out = export(state, job["lines"], job)
             out["frame"] = fr
+        elif cmd == "film":
+            rows, t0 = [], time.time()
+            for f in frames(job):
+                animate(state, f)
+                rows.append(dict(shot(state, os.path.join(job["out"], f"f{f:04d}.png"), job.get("measure", True)), f=f))
+                print(f"@@FRAME {f}", flush=True)
+            out = {"frames": rows, "dir": job["out"], "s": round(time.time() - t0, 1),
+                   "res": rows[0]["res"], "spp": rows[0]["spp"]}
         else:
-            out = render(state, job["out"], measure=job.get("measure", True))
-            fr = frame(state)
-            for k, row in out.get("obj", {}).items():
-                row["in"] = fr["obj"].get(k, {}).get("in")
-            out["cam"] = fr["cam"]
+            out = shot(state, job["out"], job.get("measure", True))
     except Where as e:
         out = {"err": str(e)}
     except Exception as e:

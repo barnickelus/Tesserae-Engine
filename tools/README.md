@@ -174,7 +174,8 @@ The Worker's own unit tests are separate: `cd workers && npm test`.
 ## tess scenes in three.js — `tess-three.mjs`
 
 ```
-node tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off]
+node tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off] [--frame N]
+node tess-three.mjs <base> <outdir> --frames 1,5,9,...      # a moving shot: one page load, f0001.png ... and a measurement each
 ```
 
 Draws a scene exported by `blend/tess.py export` (`<base>.glb` + `<base>.three.json`)

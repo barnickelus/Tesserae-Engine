@@ -47,8 +47,11 @@ python3 blend/tess.py info [KIT|mats]           # the kits, lines and materials 
 python3 blend/tess.py check SCENE               # check it; no Blender
 python3 blend/tess.py set SCENE stick.watts=9 cam.at+=0,0,0.05 book3.rough=-
 python3 blend/tess.py frame SCENE               # where each object lands, how sharp; no render (under a second)
+python3 blend/tess.py frame SCENE --frames 1-96 --every 8     # the same, as ranges over a moving shot
 python3 blend/tess.py render SCENE [--draft] [--pass room] [--with cam.lens=35] [--out F] [--full] [--json]
+python3 blend/tess.py render SCENE --frame 48   # a still from a moving shot
 python3 blend/tess.py render SCENE --engine three [--baked]   # the same scene drawn by three.js (below)
+python3 blend/tess.py film SCENE [--frames A-B] [--every N] [--draft] [--engine three]   # a moving shot (below)
 python3 blend/tess.py export SCENE [--bake] [--out BASE]      # a GLB + its camera and lights, for three.js
 ```
 
@@ -116,6 +119,7 @@ Values never contain spaces: `0.5` · `1,2,3` · `0.21x0.31` · `#e9dfc8` ·
 - **Light groups**: `group=candle` on a kit or light, and a `pass` line
   (`only=candle` or `without=candle`) renders those lights alone or without
   them. A pass can also change the look, exposure, bit depth, samples or size.
+- **Keys** move things over time; see *Moving shots* below.
 - **Defaults** are the film settings: Cycles on the CPU, adaptive sampling at
   0.02, OIDN with albedo and normal, 6 bounces, indirect clamp 6, AgX Medium
   High Contrast, seed 7. A scene only says what differs.
@@ -285,6 +289,67 @@ brass reflects a capture taken at one point rather than the room around it.
 page at the scene's size, writes the PNG and measures it with an index pass,
 the way `scene.py` measures a Cycles render.
 
+## Moving shots
+
+A `key` line changes one setting over time, and one line holds all of that
+setting's keys:
+
+```
+render res=1600x900 fps=24
+key cam.at 1=-0.1,-0.98,0.4 96=-0.06,-0.74,0.31          # a push-in over four seconds
+key cam.focus 1=quill.neck 30=quill.neck 84=page.center  # hold, then pull focus to the page
+key stick.watts 1=7 9=6.4 17=7.5 25=6.8 ... ease=smooth   # the candle breathes
+```
+
+- What can be keyed: the camera's `at look lens f focus roll`; a light's `at
+  look watts color`; the world's `strength color`; any kit's `at rot scale`, plus
+  what a kit lists as live (the chamberstick's `watts`). Anything else would
+  rebuild the object, and `check` says so and lists what can be keyed.
+- Values are read as the setting's own type, so an anchor works wherever the
+  setting takes one (`focus`, `look`, `at`). Every key on a line is the same sort.
+- Anchors stay where the still put them: a key on `book1.at` moves book1, but
+  not book2 standing `on=book1`; key both.
+- Between keys, `ease=` is `inout` (the default: off one key, onto the
+  next), `linear`, `in`, `out`, `smooth` (one curve through every key, for a
+  flicker or a drift) or `step`. Before the first key and after the last, the
+  value holds.
+- The in-betweens are worked out once, in plain Python (`tess/anim.py`), and
+  three.js plays the same numbers: the export carries every frame's camera,
+  lights and keyed objects, so the engines can't drift apart.
+
+`render --frame N` takes a still at frame N (else the render line's `frame`).
+`frame --frames A-B --every N` sweeps the framing over the shot in about a
+second, without rendering:
+
+```
+frames 1-96 every 8 (13 framings)
+cam lens 42.0mm f2.2 focus .79–1.07m hfov 46.4°
+obj in% dist(m) blur(px) box(union x0 y0 x1 y1)
+page 100 .79–1.04 .3–1.5 .29 .58 .67 .95
+quill 79–100 .80–1.05 .4–1.2 .57 -.15 .84 .66
+...
+warn: window unseen f65-96
+```
+
+`film` draws every frame of the keys (or `--frames A-B`, every Nth) into
+`scenes/out/<scene>.film/f0001.png ...`, joins them into an mp4 (ffmpeg, at
+`fps`), lays five of them side by side in a `.sheet.png`, and answers in ranges
+rather than pictures: each object's coverage, brightness, blur and share in
+frame over the shot. Then it says what goes wrong, and when: an object that
+leaves the frame, a brightness that jumps from one frame to the next, clipping.
+
+Shot A with those keys (`scenes/first-sight-a-move.tess`), 25 frames at draft
+size (400×225): Cycles at 16 samples took 41 s and three.js took 33 s. The
+three.js frames differ from Cycles' by 5.4–5.8/255 (mean absolute error), flat
+across the shot; the still differs by 5.1. Getting it flat took one fix:
+three.js used to capture its reflections around wherever the camera was looking,
+so a push-in brightened the frame by up to half. The capture point is now
+fixed for the whole shot.
+
+In baked light, the light maps hold one frame's light: moving or relit
+objects keep that frame's shadows, and `export --bake` notes which ones do.
+The viewer plays a moving shot (▶ play) and takes `&frame=N`.
+
 ## Files
 
 ```
@@ -293,7 +358,8 @@ blend/tess/lang.py       parse, check, patch, info (no Blender)
 blend/tess/spec.py       the core lines: render, world, pass, mat, light, cam
 blend/tess/kits.py       the kits
 blend/tess/mats.py       the material library
-blend/tess/scene.py      inside Blender: build, light-group passes, render, measure
+blend/tess/scene.py      inside Blender: build, light-group passes, keys, render, measure
+blend/tess/anim.py       the in-betweens of key lines (no Blender; three.js plays the same numbers)
 blend/tess/export.py     inside Blender: GLB, light maps, colour tables, the description for three.js
 examples/tess-view.html  the three.js page (live or baked light, passes, Blender's look, depth of field)
 tools/tess-three.mjs     the page in headless Chromium: PNG and measurements for `render --engine three`
@@ -303,8 +369,8 @@ blend/test/test_lang.py  python3 -m unittest discover -s blend/test
 
 ## Not yet
 
-- Animation: a `key` line (`key cam.at 1=... 156=... ease=out`) for shots
-  like First Sight's B and C.
+- Motion blur, and keys on a kit's own shape (a page's curl), which would
+  rebuild it every frame.
 - One render for every light group (Cycles light-group passes) instead of a
   render per pass.
 - three.js: shadows for area lights in live light; light-group passes in baked

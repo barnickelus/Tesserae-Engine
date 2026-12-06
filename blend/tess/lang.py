@@ -8,7 +8,7 @@ Values carry no spaces: 0.5   1,2,3   0.21x0.31   #e9dfc8   2700K   on   inkwell
 import re
 import difflib
 from . import color as C
-from .spec import CORE, COMMON, BOX_ANCHORS
+from .spec import CORE, COMMON, BOX_ANCHORS, KEYABLE
 from .kits import KITS
 from .mats import LIB
 
@@ -139,6 +139,10 @@ def parse(text):
         if kind not in KINDS:
             errs.append(f"line {no}: unknown kind '{kind}'{near(kind, KINDS)}"); continue
         K = KINDS[kind]
+        if kind == "key":
+            ln = parse_key(no, toks, full, names, errs)
+            if ln: lines.append(ln)
+            continue
         if len(toks) > 1 and "=" not in toks[1]:
             name, rest = toks[1], toks[2:]
             if not NAME.match(name):
@@ -169,9 +173,89 @@ def parse(text):
     return lines, errs
 
 
+KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\.([a-z_0-9]+)$")
+
+
+def parse_key(no, toks, full, names, errs):
+    """key NAME.PARAM FRAME=VALUE ... [ease=E]. The values are read once the target's kind is known (check)."""
+    m = KEY.match(toks[1]) if len(toks) > 1 else None
+    if not m:
+        errs.append(f"line {no}: write  key NAME.PARAM FRAME=VALUE FRAME=VALUE ...  e.g. key cam.at 1=0,-1,0.4 96=0,-0.8,0.35"); return None
+    name = toks[1]
+    if name in names:
+        errs.append(f"line {no}: {name} is already keyed on line {names[name]}; put all its keys on one line"); return None
+    names[name] = no
+    ln = Line(no, "key", name, {}, full)
+    ln.v = {"target": m.group(1), "param": m.group(2), "keys": []}
+    seen = set()
+    for tok in toks[2:]:
+        k, eq, val = tok.partition("=")
+        if not eq or not val:
+            errs.append(f"line {no}: '{tok}' should be FRAME=VALUE"); continue
+        if k == "ease":
+            try:
+                ln.v["ease"] = value(KINDS["key"].params["ease"].type, val); ln.raw["ease"] = val
+            except ValueError as e:
+                errs.append(f"line {no}: ease={val}: expected {e}")
+            continue
+        if not re.match(r"^\d+$", k):
+            errs.append(f"line {no}: '{k}' is not a frame (a whole number) or ease"); continue
+        if int(k) in seen:
+            errs.append(f"line {no}: frame {k} is keyed twice"); continue
+        seen.add(int(k)); ln.v["keys"].append([int(k), val])
+    if not ln.v["keys"] and not any("line %d:" % no in e for e in errs):
+        errs.append(f"line {no}: {name} has no keys; add FRAME=VALUE pairs")
+    ln.v["keys"].sort()
+    return ln
+
+
+def keyable(ln):
+    """The parameters of a line that a key may change."""
+    K = KINDS[ln.kind]
+    if K.role == "kit":
+        return KEYABLE["kit"] + tuple(K.live)
+    return KEYABLE.get(ln.kind, ())
+
+
+def check_key(ln, by, order):
+    """Read a key line's values as the target's parameter type; every problem as a short string."""
+    errs, t, pn = [], ln.v["target"], ln.v["param"]
+    if t not in by and t != "world":                          # the world is there whether or not a line sets it
+        return [f"line {ln.no}: key {ln.name}: no '{t}'{near(t, [n for n in by if '.' not in n] + ['world'])}"]
+    tgt = by.get(t) or Line(0, "world", "world", {}, "")
+    ps = params_of(tgt.kind); can = keyable(tgt)
+    if pn not in ps:
+        return [f"line {ln.no}: key {ln.name}: {tgt.kind} has no '{pn}'{near(pn, can) or near(pn, ps)}; keyable: {', '.join(can) or 'nothing'}"]
+    if pn not in can:
+        return [f"line {ln.no}: key {ln.name}: {pn} can't be keyed (it would rebuild the {tgt.kind}); keyable: {', '.join(can) or 'nothing'}"]
+    typ = ps[pn].type; out = []
+    for f, raw in ln.v["keys"]:
+        if not isinstance(raw, str):
+            out.append([f, raw]); continue
+        try:
+            val = value(typ, raw)
+        except ValueError as e:
+            errs.append(f"line {ln.no}: key {ln.name} {f}={raw}: expected {e}"); continue
+        if isinstance(val, dict) and "ref" in val:
+            r = val["ref"]
+            if r not in by or KINDS[by[r].kind].role != "kit":
+                errs.append(f"line {ln.no}: key {ln.name} {f}={raw}: no object '{r}'{near(r, by)}"); continue
+            if val["anchor"] not in anchors_of(by[r]):
+                errs.append(f"line {ln.no}: key {ln.name} {f}={raw}: {by[r].kind} '{r}' has no anchor '{val['anchor']}'{near(val['anchor'], anchors_of(by[r]))}"); continue
+        out.append([f, val])
+    if not errs:
+        kinds = {("ref" if isinstance(v, dict) else len(v) if isinstance(v, list) else "num") for _, v in out}
+        if len(kinds) > 1:
+            errs.append(f"line {ln.no}: key {ln.name}: keep every value the same sort (all anchors, or all numbers of the same length)")
+    ln.v["keys"] = out
+    return errs
+
+
 def defaults(lines):
     """Fill every line's missing parameters with their defaults."""
     for ln in lines:
+        if ln.kind == "key":
+            ln.v.setdefault("ease", KINDS["key"].params["ease"].default); continue
         for k, p in params_of(ln.kind).items():
             if k not in ln.v:
                 ln.v[k] = value(p.type, p.default) if p.default is not None else None
@@ -188,6 +272,8 @@ def check(lines):
     mats = set(LIB) | {l.name for l in lines if l.kind == "mat"}
     order = {l.name: i for i, l in enumerate(lines)}
     for ln in lines:
+        if ln.kind == "key":
+            errs += check_key(ln, by, order); continue
         ps = params_of(ln.kind)
         for k, val in ln.v.items():
             t = ps[k].type
@@ -294,7 +380,8 @@ def patch(text, edits):
     if bad:
         raise TessError("\n".join(bad))
     out = "\n".join(rows)
-    load(out)                                   # the patched scene must still check
+    keyed = {l.name: l.no for l in load(out) if l.kind == "key"}   # the patched scene must still check
+    notes = [n + (f" (but line {keyed[n.split(' ')[0]]} keys it: the keys decide)" if n.split(" ")[0] in keyed else "") for n in notes]
     return out, notes
 
 

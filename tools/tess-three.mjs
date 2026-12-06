@@ -2,10 +2,11 @@
 // blend/tess.py measures a Cycles render (exposure percentiles, clipping, and per object its coverage, box
 // and mean brightness from an index pass). blend/tess.py `render --engine three` calls this.
 //
-//   node tools/tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off]
+//   node tools/tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off] [--frame N]
+//   node tools/tess-three.mjs <base> <outdir> --frames 1,5,9,...    one page load, every frame drawn and measured
 //     <base>  the export without extension: <base>.glb, <base>.three.json (blend/tess.py export)
 //
-// Prints one line `@@TESS {json}` (or `@@TESS {"err": ...}`). Fully offline: three.js comes from tools/node_modules.
+// Prints one line `@@TESS {json}` (or `@@TESS {"err": ...}`); with --frames, {frames: [...], s}. Fully offline: three.js comes from tools/node_modules.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +24,7 @@ const EXE = process.env.CHROMIUM_PATH || [`${PW}/chromium`, ...(fs.existsSync(PW
 const args = process.argv.slice(2);
 const flag = (k) => { const i = args.indexOf(k); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
 const passName = flag('--pass'), light = flag('--light'), env = flag('--env'), dof = flag('--dof');
+const atFrame = flag('--frame'), frameList = (flag('--frames') || '').split(',').filter(Boolean).map(Number);
 const [baseArg, outArg] = args;
 const say = (o) => console.log('@@TESS ' + JSON.stringify(o));
 if (!baseArg || !outArg) { say({ err: 'usage: tess-three.mjs <base> <out.png> [--pass P] [--light live]' }); process.exit(1); }
@@ -69,13 +71,27 @@ try {
   if (light) q.set('light', light);
   if (env) q.set('env', env);
   if (dof) q.set('dof', dof);
+  if (atFrame != null) q.set('frame', atFrame);
   await page.goto(`http://localhost:${port}/examples/tess-view.html?${q}`, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.tessReady || window.tessError, null, { timeout: 180000 });
   const err = await page.evaluate(() => window.tessError);
   if (err) throw new Error(err.split('\n')[0]);
-  await page.screenshot({ path: out, timeout: 120000 });
-  const m = await page.evaluate(() => window.tessMeasure());
-  result = { img: out, s: Math.round((Date.now() - t0) / 100) / 10, ...m };
+  if (frameList.length) {
+    if (!(await page.evaluate(() => window.tessAnim))) throw new Error('the export has no motion (no key lines)');
+    fs.mkdirSync(out, { recursive: true });
+    const frames = [];
+    for (const f of frameList) {
+      await page.evaluate((n) => window.tessFrame(n), f);
+      const img = path.join(out, `f${String(f).padStart(4, '0')}.png`);
+      await page.screenshot({ path: img, timeout: 120000 });
+      frames.push({ f, img, ...(await page.evaluate(() => window.tessMeasure())) });
+    }
+    result = { frames, dir: out, s: Math.round((Date.now() - t0) / 100) / 10 };
+  } else {
+    await page.screenshot({ path: out, timeout: 120000 });
+    const m = await page.evaluate(() => window.tessMeasure());
+    result = { img: out, s: Math.round((Date.now() - t0) / 100) / 10, ...m };
+  }
   if (errs.length) result.warn = errs.slice(0, 3);
 } catch (e) {
   result = { err: 'three.js render failed: ' + String(e.message || e).split('\n')[0] };

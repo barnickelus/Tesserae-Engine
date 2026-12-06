@@ -130,6 +130,14 @@ def chamberstick(b, v):
     return {"flame": (0, 0, 0.035 + CH + 0.03), "top": (0, 0, 0.035 + CH)}
 
 
+def _candle_watts(inst, w):
+    for o in inst["lights"]:
+        o.data.energy = w
+
+
+KITS["chamberstick"].live = {"watts": _candle_watts}                     # a flicker: `key stick.watts 1=7 9=6.2 ...`
+
+
 @kit("book", "a closed book lying flat, no title: a cover and its block of pages",
      size=P("size", "0.17x0.24x0.045", "W x D x H"), pages=P("mat", "pageblock"))
 def book(b, v):
