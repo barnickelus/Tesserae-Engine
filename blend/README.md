@@ -285,6 +285,18 @@ by the rim area light, which casts no shadow in live three.js (the bake fixes
 the desk under them, not all of their own faces); feathers' translucency;
 brass reflects a capture taken at one point rather than the room around it.
 
+**As a mosaic.** `examples/glb-sampler.html?model=../blend/scenes/out/first-sight-a-baked.glb`
+rebuilds the scene from tesserae. It reads the `.three.json` beside the GLB, so
+each tessera takes its colour from the surface it samples: albedo times Cycles'
+baked light there, put through Blender's look. Metals, which have no diffuse
+light to bake, are lit from the scene's lights instead. Tesserae follow the
+scene's camera: about even in the picture, finer close up, sparse off screen.
+They are flat tiles laid on their surface. The page opens in the tess camera's
+view (`&view=orbit` for the old framing). Then orbit, and the shot's light
+stays on the tiles. `&colour=albedo` lights the tiles with the page's own lamps
+instead, and works for an export without `--bake`. In a browser, 250k cube
+tiles took 20 s to sample and colour in software rendering (no GPU).
+
 `tools/tess-three.mjs` is the headless half: it serves the repo, opens the
 page at the scene's size, writes the PNG and measures it with an index pass,
 the way `scene.py` measures a Cycles render.

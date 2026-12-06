@@ -25,6 +25,10 @@
 - [x] `src/geometry/` — SurfaceSampler, TesseraGenerator, SpatialLOD
 - [x] `examples/glb-sampler.html` — GLB → 10k/25k/50k surface tesserae, with
       inspection modes for form validation (ghost mesh, normals debug, size)
+- [x] Scenes from `blend/tess.py export --bake` in the sampler (`?model=`): each
+      tessera coloured by its surface (albedo, or albedo × Cycles' baked light
+      through Blender's look), density following the scene's camera, flat
+      tiles laid on their surface — a whole lit scene as a mosaic, from any angle
 - [ ] **Validate reconstruction by perception, not instance count:**
   - [ ] Does the silhouette hold?
   - [ ] Do curved surfaces read correctly?

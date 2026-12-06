@@ -22,6 +22,16 @@
 
     Sampling math mirrors src/geometry/SurfaceSampler.ts + TesseraGenerator.ts;
     inlined here so the prototype runs by just opening the file (no build step).
+
+    URL:  ?model=<url of a .glb>  load it instead of the helmet (relative to this page)
+          &count=100000 &prim=cube &colour=mono|albedo|light &size=S|M|L &view=tess|orbit
+
+    A tess scene (blend/tess.py export) carries a .three.json beside its GLB. With it, the page
+    adds the scene's own camera (view=tess) and colours each tessera from the surface it
+    samples: albedo (the material and its texture, lit here), or light: albedo times Cycles'
+    light at that point, from the light maps of `tess export --bake`, through Blender's own
+    look, so the mosaic holds the render's light from any angle.
+      ?model=../blend/scenes/out/first-sight-a-baked.glb
   -->
   <style>
     :root { color-scheme: dark; }
@@ -49,6 +59,7 @@
     #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
       background: rgba(7,9,13,.85); border: 2px dashed #2f6df0; z-index: 10; font-size: 18px; color: #cdd9e6; }
     #drop.show { display: flex; }
+    body.still #hud, body.still #controls, body.still #note { display: none; }
   </style>
 </head>
 <body>
@@ -70,6 +81,7 @@
   <div id="controls">
     <div class="group" id="count-group"><span class="label">TESSERAE</span></div>
     <div class="group" id="prim-group"><span class="label">PRIMITIVE</span></div>
+    <div class="group" id="colour-group"><span class="label">COLOUR</span></div>
     <div class="group" id="size-group"><span class="label">SIZE</span></div>
     <div class="group" id="debug-group"><span class="label">INSPECT</span></div>
     <div class="group" id="file-group"><span class="label">MODEL</span></div>
@@ -90,7 +102,9 @@
     import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-    const COUNTS = [10000, 25000, 50000];
+    const Q = new URLSearchParams(location.search);
+    const MODEL = Q.get('model');
+    const COUNTS = MODEL ? [25000, 50000, 100000, 250000] : [10000, 25000, 50000];
     const PRIMS = ['rounded', 'cube', 'sphere', 'diamond', 'mix'];
     const SIZES = { S: 1.1, M: 1.6, L: 2.3 };
     // 70% rounded / 20% sphere / 10% diamond — the procedural mix under test.
@@ -98,7 +112,8 @@
     const DEFAULT_URL = 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets/Models/DamagedHelmet/glTF-Binary/DamagedHelmet.glb';
 
     // ---- renderer / scene ----
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    if (Q.has('still')) document.body.classList.add('still');
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: Q.has('still') });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.getElementById('app').appendChild(renderer.domElement);
@@ -125,8 +140,13 @@
     }
 
     // ---- state ----
-    let count = 25000, primitive = 'rounded', sizeMul = SIZES.M;
+    let count = +Q.get('count') || (MODEL ? 100000 : 25000), primitive = PRIMS.includes(Q.get('prim')) ? Q.get('prim') : 'rounded';
+    let sizeMul = SIZES[Q.get('size')] || SIZES.M;
     let normalsDebug = false, showGhost = false;
+    let colour = 'mono';              // mono | albedo | light (a tess scene's baked Cycles light)
+    let tess = null;                  // a tess scene's .three.json, light maps and look, when the model has them
+    let area = 0;                     // total surface area (weighted, with density=view): a scene's tesserae are spaced by it
+    let density = Q.get('density') === 'area' ? 'area' : 'view';   // a tess scene: as the camera sees it, or even over the surfaces
     let meshes = [];                  // one InstancedMesh per primitive type in use
     let ghost = null;                 // original model (wireframe)
     let samples = null;               // cached { px, py, pz, qx..qw } per tessera
@@ -135,29 +155,35 @@
 
     // ---- surface merge + sampling (port of src/geometry/SurfaceSampler.ts) ----
     function mergeSurface(rootObj) {
-      const chunks = [];
+      const chunks = [], srcs = [];
       rootObj.updateWorldMatrix(true, true);
       rootObj.traverse((o) => {
-        if (!o.isMesh || !o.geometry) return;
+        if (!o.isMesh || !o.geometry || o.visible === false) return;
         let g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone());
         g = g.clone(); g.applyMatrix4(o.matrixWorld);
         if (!g.attributes.normal) g.computeVertexNormals();
-        chunks.push(g);
+        let part = null;                                    // a tess part, for its light map
+        for (let p = o; p && part == null; p = p.parent) part = p.userData.tess_part ?? null;
+        chunks.push(g); srcs.push({ material: Array.isArray(o.material) ? o.material[0] : o.material, part });
       });
       let total = 0; for (const g of chunks) total += g.attributes.position.count;
-      const positions = new Float32Array(total * 3), normals = new Float32Array(total * 3);
+      const positions = new Float32Array(total * 3), normals = new Float32Array(total * 3), uvs = new Float32Array(total * 2);
+      const tri = new Uint32Array(total / 3);                // each triangle's source (material, part)
       let off = 0;
-      for (const g of chunks) {
+      chunks.forEach((g, k) => {
+        const n = g.attributes.position.count;
         positions.set(g.attributes.position.array, off * 3);
         normals.set(g.attributes.normal.array, off * 3);
-        off += g.attributes.position.count;
-      }
-      return { positions, normals };
+        if (g.attributes.uv) uvs.set(g.attributes.uv.array, off * 2);
+        tri.fill(k, off / 3, (off + n) / 3);
+        off += n;
+      });
+      return { positions, normals, uvs, tri, srcs };
     }
 
     function resample(surface, n) {
       const p = surface.positions, nr = surface.normals, triN = p.length / 9;
-      const cum = new Float64Array(triN); let running = 0;
+      const cum = new Float64Array(triN); let running = 0, cumA = 0;
       for (let t = 0; t < triN; t++) {
         const o = t * 9;
         const abx=p[o+3]-p[o], aby=p[o+4]-p[o+1], abz=p[o+5]-p[o+2];
@@ -165,17 +191,41 @@
         const cx=aby*acz-abz*acy, cy=abz*acx-abx*acz, cz=abx*acy-aby*acx;
         running += 0.5 * Math.hypot(cx, cy, cz); cum[t] = running;
       }
-      const total = running;
+      // A tess scene, density=view: weight each triangle as its camera sees it, about even tesserae in the picture
+      // (1/distance², and a thin scatter off screen), then size each tessera to its own spacing.
+      const fac = new Float32Array(triN).fill(1);
+      if (MODEL && tess && density === 'view') {
+        const c = tess.meta.camera, [W, H] = tess.meta.res, a = W / H, h = 2 * Math.atan(c.sensor / (2 * c.lens));
+        const vf = a >= 1 ? 2 * Math.atan(Math.tan(h / 2) / a) : h;
+        const cam = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(vf) * 1.15, a * 1.05, 0.01, 200);
+        cam.position.fromArray(c.pos); cam.up.fromArray(c.up); cam.lookAt(...c.target); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+        const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        const m = new THREE.Vector3(), eye = cam.position;
+        running = 0;
+        for (let t = 0; t < triN; t++) {
+          const o = t * 9, ar = cum[t] - (t ? cumA : 0);
+          m.set((p[o]+p[o+3]+p[o+6])/3, (p[o+1]+p[o+4]+p[o+7])/3, (p[o+2]+p[o+5]+p[o+8])/3);
+          const d = Math.max(m.distanceTo(eye), 0.05);
+          fac[t] = (fr.containsPoint(m) ? 1 : 0.03) / (d * d);
+          cumA = cum[t]; running += ar * fac[t]; cum[t] = running;
+        }
+      }
+      const total = running; area = total;
       const pick = (r) => { let lo=0, hi=triN-1, x=r*total; while (lo<hi){ const m=(lo+hi)>>1; if (cum[m]<x) lo=m+1; else hi=m; } return lo; };
 
       const out = { px:new Float32Array(n), py:new Float32Array(n), pz:new Float32Array(n),
-                    qx:new Float32Array(n), qy:new Float32Array(n), qz:new Float32Array(n), qw:new Float32Array(n) };
+                    qx:new Float32Array(n), qy:new Float32Array(n), qz:new Float32Array(n), qw:new Float32Array(n),
+                    t:new Uint32Array(n), u:new Float32Array(n), v:new Float32Array(n),     // the triangle and its uv there
+                    s:new Float32Array(n) };                                                // each tessera's spacing (scenes)
+      const uv = surface.uvs;
       for (let i = 0; i < n; i++) {
         const t = pick(Math.random()), o = t * 9;
         let u = Math.random(), v = Math.random(); if (u+v>1){u=1-u;v=1-v;} const w = 1-u-v;
         out.px[i] = p[o]*w + p[o+3]*u + p[o+6]*v;
         out.py[i] = p[o+1]*w + p[o+4]*u + p[o+7]*v;
         out.pz[i] = p[o+2]*w + p[o+5]*u + p[o+8]*v;
+        const a = t * 6; out.t[i] = t; out.s[i] = Math.sqrt(total / (n * fac[t]));
+        out.u[i] = uv[a]*w + uv[a+2]*u + uv[a+4]*v; out.v[i] = uv[a+1]*w + uv[a+3]*u + uv[a+5]*v;
         let nx = nr[o]*w + nr[o+3]*u + nr[o+6]*v, ny = nr[o+1]*w + nr[o+4]*u + nr[o+7]*v, nz = nr[o+2]*w + nr[o+5]*u + nr[o+8]*v;
         const nl = Math.hypot(nx,ny,nz)||1; nx/=nl; ny/=nl; nz/=nl;
         // quaternion aligning +Z to normal
@@ -202,13 +252,96 @@
       return 'rounded';
     }
 
+    // ---- colour: what each tessera's surface is, from its material, texture and (tess) baked light ----
+    const pixelsOf = new Map();
+    function texel(tex, u, v, out) {                       // a texture's colour at uv, linear; nearest texel
+      if (!tex || !tex.image) return false;
+      let px = pixelsOf.get(tex);
+      if (!px) {
+        const im = tex.image, w = im.width, h = im.height;
+        if (im.data) px = { w, h, d: im.data, float: true };                     // a DataTexture (an EXR light map)
+        else {
+          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+          px = { w, h, d: cx.getImageData(0, 0, w, h).data, srgb: tex.colorSpace === THREE.SRGBColorSpace };
+        }
+        pixelsOf.set(tex, px);
+      }
+      u -= Math.floor(u); v -= Math.floor(v);
+      const x = Math.min(px.w - 1, Math.floor(u * px.w));
+      const y = px.float ? Math.min(px.h - 1, Math.floor((1 - v) * px.h))       // EXR rows run bottom-up
+                         : Math.min(px.h - 1, Math.floor((tex.flipY ? 1 - v : v) * px.h));
+      const i = (y * px.w + x) * 4, d = px.d;
+      if (px.float) { out[0] = d[i]; out[1] = d[i + 1]; out[2] = d[i + 2]; return true; }
+      for (let c = 0; c < 3; c++) {
+        const x8 = d[i + c] / 255;
+        out[c] = px.srgb ? (x8 <= 0.04045 ? x8 / 12.92 : Math.pow((x8 + 0.055) / 1.055, 2.4)) : x8;
+      }
+      return true;
+    }
+    function look(c) {                                     // linear scene light -> Blender's view transform and look (display sRGB)
+      const L = tess.lut, n = tess.looks.n, lo = tess.looks.lo, hi = tess.looks.hi, k = Math.pow(2, tess.meta.exposure || 0);
+      if (!L) return c.map((x) => { x = Math.min(1, Math.max(0, x * k)); return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; });
+      const s = c.map((x) => Math.min(1, Math.max(0, (Math.log2(Math.max(x * k, 1e-10) / 0.18) - lo) / (hi - lo))) * (n - 1));
+      const i0 = s.map(Math.floor).map((i) => Math.min(i, n - 2)), f = s.map((x, j) => x - i0[j]);
+      const out = [0, 0, 0];
+      for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const w = (dx ? f[0] : 1 - f[0]) * (dy ? f[1] : 1 - f[1]) * (dz ? f[2] : 1 - f[2]);
+        const j = (((i0[2] + dz) * n + i0[1] + dy) * n + i0[0] + dx) * 3;
+        for (let ch = 0; ch < 3; ch++) out[ch] += w * L[j + ch] / 65535;
+      }
+      return out;
+    }
+    const _n = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _l = new THREE.Vector3();
+    function litByLights(i, s, out) {                      // light at a tessera from the scene's lights, as on a matte surface: no shadows
+      _n.set(0, 0, 1).applyQuaternion(_q2.set(s.qx[i], s.qy[i], s.qz[i], s.qw[i]));
+      const M = tess.meta, P = [s.px[i], s.py[i], s.pz[i]];
+      const w = M.world.strength; out[0] = M.world.color[0] * w; out[1] = M.world.color[1] * w; out[2] = M.world.color[2] * w;
+      for (const L of M.lights) {
+        let E;
+        if (L.type === 'sun') { E = L.watts * Math.max(0, -_n.dot(_l.fromArray(L.dir))) / Math.PI; }
+        else {
+          _l.set(L.pos[0] - P[0], L.pos[1] - P[1], L.pos[2] - P[2]); const d2 = Math.max(_l.lengthSq(), 1e-4); _l.normalize();
+          const cos = Math.max(0, _n.dot(_l));
+          if (L.type === 'area') E = L.watts * cos * Math.max(0, -_l.dot(new THREE.Vector3().fromArray(L.dir))) / (Math.PI * d2) / Math.PI;
+          else E = L.watts * (1 - (L.glow_shade || 0)) * cos / (4 * Math.PI * Math.PI * d2);
+        }
+        out[0] += E * L.color[0]; out[1] += E * L.color[1]; out[2] += E * L.color[2];
+      }
+      return true;
+    }
+    function colours(s, n) {
+      const srf = window._surface, rgb = new Float32Array(n * 3), a = [1, 1, 1], b = [1, 1, 1];
+      const col = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        const src = srf.srcs[srf.tri[s.t[i]]], m = src.material || {};
+        let c = m.color ? [m.color.r, m.color.g, m.color.b] : [0.8, 0.8, 0.8];
+        if (texel(m.map, s.u[i], s.v[i], a)) c = c.map((x, j) => x * a[j]);
+        let e = m.emissive ? [m.emissive.r, m.emissive.g, m.emissive.b].map((x) => x * (m.emissiveIntensity ?? 1)) : [0, 0, 0];
+        if (texel(m.emissiveMap, s.u[i], s.v[i], b)) e = e.map((x, j) => x * b[j]);
+        if (colour === 'light') {
+          const lm = tess.maps[src.part];                    // a metal has no diffuse light to bake: light it from the lights
+          const lit = (m.metalness || 0) > 0.5 ? litByLights(i, s, a) : lm && texel(lm, s.u[i], s.v[i], a);
+          c = lit ? c.map((x, j) => x * a[j] + e[j]) : e;   // radiance = albedo x irradiance/pi (the maps hold irradiance/pi)
+          const d = look(c);
+          col.setRGB(d[0], d[1], d[2], THREE.SRGBColorSpace);  // display values, so the output shows exactly them
+          rgb[i * 3] = col.r; rgb[i * 3 + 1] = col.g; rgb[i * 3 + 2] = col.b;
+        } else {
+          rgb[i * 3] = Math.min(1, c[0] + e[0]); rgb[i * 3 + 1] = Math.min(1, c[1] + e[1]); rgb[i * 3 + 2] = Math.min(1, c[2] + e[2]);
+        }
+      }
+      return rgb;
+    }
+
     // ---- build instanced meshes ----
     function clearMeshes() { for (const m of meshes) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } meshes = []; }
 
     function rebuild() {
       if (!samples) return;
       clearMeshes();
-      const baseSize = (radius * 2) / Math.sqrt(count) * sizeMul;
+      const k = sizeMul * 0.75, TILE = 0.35, _n2 = new THREE.Vector3();   // a scene: each tessera sized to its own spacing
+      const baseSize = MODEL ? 1 : (radius * 2) / Math.sqrt(count) * sizeMul;
+      const rgb = colour !== 'mono' && !normalsDebug ? colours(samples, count) : null;
 
       // bucket tesserae indices by primitive type
       const buckets = new Map();
@@ -221,21 +354,29 @@
       const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), col = new THREE.Color();
       for (const [type, ids] of buckets) {
         const geo = makeGeometry(type, baseSize);
-        const mat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.1, vertexColors: normalsDebug });
-        if (!normalsDebug) mat.color.set(0x9fb4cc);
+        const mat = rgb && colour === 'light' ? new THREE.MeshBasicMaterial()         // the light is Cycles', already in the colour
+          : new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.1, vertexColors: normalsDebug });
+        if (!normalsDebug && !rgb) mat.color.set(0x9fb4cc);
         const im = new THREE.InstancedMesh(geo, mat, ids.length);
         im.frustumCulled = false;
         for (let j = 0; j < ids.length; j++) {
           const i = ids[j];
           _p.set(samples.px[i], samples.py[i], samples.pz[i]);
           _q.set(samples.qx[i], samples.qy[i], samples.qz[i], samples.qw[i]);
-          _s.setScalar(1); _m.compose(_p, _q, _s); im.setMatrixAt(j, _m);
+          if (MODEL) {                                     // a scene: flat tiles laid on the outside of their surface,
+            const t = samples.s[i] * k;                    // so both faces of a thin sheet (a page) keep to their own side
+            _s.set(t, t, t * TILE);
+            _n2.set(0, 0, 1).applyQuaternion(_q); _p.addScaledVector(_n2, t * TILE / 2);
+          } else _s.setScalar(1);
+          _m.compose(_p, _q, _s); im.setMatrixAt(j, _m);
           if (normalsDebug) {
             // colour by normal direction (re-derived from the orientation's +Z)
             const nx = 2*(samples.qx[i]*samples.qz[i] + samples.qw[i]*samples.qy[i]);
             const ny = 2*(samples.qy[i]*samples.qz[i] - samples.qw[i]*samples.qx[i]);
             const nz = 1 - 2*(samples.qx[i]*samples.qx[i] + samples.qy[i]*samples.qy[i]);
             col.setRGB(nx*0.5+0.5, ny*0.5+0.5, nz*0.5+0.5); im.setColorAt(j, col);
+          } else if (rgb) {
+            col.setRGB(rgb[i*3], rgb[i*3+1], rgb[i*3+2]); im.setColorAt(j, col);
           }
         }
         im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -244,8 +385,9 @@
 
       document.getElementById('count').textContent = count.toLocaleString();
       document.getElementById('srctris').textContent = srcTris.toLocaleString();
-      document.getElementById('prim').textContent = primitive;
-      document.getElementById('size').textContent = baseSize.toPrecision(3);
+      document.getElementById('prim').textContent = primitive + (colour !== 'mono' ? ' · ' + colour : '');
+      document.getElementById('size').textContent = MODEL
+        ? (Float32Array.from(samples.s).sort()[count >> 1] * k).toPrecision(2) + ' (median)' : baseSize.toPrecision(3);
       document.getElementById('calls').textContent = String(meshes.length);
     }
 
@@ -263,20 +405,54 @@
       ghost.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ color: 0x335577, wireframe: true, transparent: true, opacity: 0.5 }); });
       ghost.visible = showGhost; scene.add(ghost);
     }
+    function tessView() {                                  // the scene's own camera (Blender's sensor fit: the longer side)
+      const c = tess.meta.camera, a = camera.aspect, h = 2 * Math.atan(c.sensor / (2 * c.lens));
+      camera.fov = THREE.MathUtils.radToDeg(a >= 1 ? 2 * Math.atan(Math.tan(h / 2) / a) : h);
+      camera.near = 0.01; camera.far = 200;
+      camera.position.fromArray(c.pos); camera.up.fromArray(c.up); controls.target.fromArray(c.target);
+      camera.updateProjectionMatrix(); controls.autoRotate = false; controls.update();
+    }
+    async function loadTess(url) {                         // <model>.three.json beside a tess GLB: camera, light maps, look
+      const base = url.replace(/\.glb$/i, '');
+      let meta;
+      try { const r = await fetch(base + '.three.json'); if (!r.ok) return null; meta = await r.json(); } catch { return null; }
+      const dir = base.slice(0, base.lastIndexOf('/') + 1);
+      const maps = {};
+      if (meta.lightmaps && Object.keys(meta.lightmaps).length) {
+        const { EXRLoader } = await import('three/addons/loaders/EXRLoader.js');
+        const exr = new EXRLoader().setDataType(THREE.FloatType);
+        await Promise.all(Object.entries(meta.lightmaps).map(async ([part, rel]) => { maps[part] = await exr.loadAsync(dir + rel); }));
+      }
+      const looks = meta.looks || { n: 1, lo: 0, hi: 1, tables: {} };
+      const lp = looks.tables && looks.tables[meta.look];
+      const lut = lp ? new Uint16Array(await (await fetch(dir + lp)).arrayBuffer()) : null;
+      return { meta, maps, looks, lut };
+    }
     function loadFromObject(rootObj, label) {
       const box = new THREE.Box3().setFromObject(rootObj);
       const sph = box.getBoundingSphere(new THREE.Sphere());
       center.copy(sph.center); radius = sph.radius || 1;
-      frameView();
+      if (tess && Q.get('view') !== 'orbit') tessView(); else frameView();
 
       window._surface = mergeSurface(rootObj);
       srcTris = window._surface.positions.length / 9;
       setGhost(rootObj);
       resampleAndRebuild();
       document.getElementById('model').textContent = label;
+      window.sampler = { camera, controls, THREE };            // for scripts (headless checks)
+      window.samplerReady = true;
     }
-    function loadURL(url, label) {
+    async function loadURL(url, label) {
       document.getElementById('model').textContent = 'loading…';
+      if (MODEL) {
+        tess = await loadTess(url);
+        const can = ['mono', 'albedo'].concat(tess && Object.keys(tess.maps).length ? ['light'] : []);
+        colour = can.includes(Q.get('colour')) ? Q.get('colour') : can[can.length - 1];
+        makeButtons('colour-group', can, colour, (c) => c, (c) => { colour = c; rebuild(); });
+        if (tess) makeButtons('colour-group', ['view', 'area'], density, (d) => 'density ' + d, (d) => { density = d; resampleAndRebuild(); });
+        else density = 'area';
+        if (tess) label += ' · tess scene' + (tess.maps && Object.keys(tess.maps).length ? ", Cycles' light" : '');
+      } else document.getElementById('colour-group').style.display = 'none';
       loader.load(url, (g) => loadFromObject(g.scene, label), undefined, () => fallback());
     }
     function loadArrayBuffer(buf, label) {
@@ -298,7 +474,7 @@
     }
     makeButtons('count-group', COUNTS, count, c => (c/1000)+'k', c => { count = c; resampleAndRebuild(); });
     makeButtons('prim-group', PRIMS, primitive, p => p, p => { primitive = p; rebuild(); });
-    makeButtons('size-group', Object.keys(SIZES), 'M', k => k, k => { sizeMul = SIZES[k]; rebuild(); });
+    makeButtons('size-group', Object.keys(SIZES), Object.keys(SIZES).find(k => SIZES[k] === sizeMul), k => k, k => { sizeMul = SIZES[k]; rebuild(); });
 
     (function debugButtons() {
       const g = document.getElementById('debug-group');
@@ -306,8 +482,9 @@
       nb.onclick = () => { normalsDebug = !normalsDebug; nb.classList.toggle('active', normalsDebug); rebuild(); };
       const gb = document.createElement('button'); gb.textContent = 'ghost mesh';
       gb.onclick = () => { showGhost = !showGhost; gb.classList.toggle('active', showGhost); if (ghost) ghost.visible = showGhost; };
-      const rf = document.createElement('button'); rf.textContent = 'reframe'; rf.onclick = () => frameView();
-      g.append(nb, gb, rf);
+      const rf = document.createElement('button'); rf.textContent = 'reframe'; rf.onclick = () => { controls.autoRotate = true; frameView(); };
+      const tv = document.createElement('button'); tv.textContent = 'tess view'; tv.onclick = () => tess && tessView();
+      g.append(nb, gb, rf); if (MODEL) g.append(tv);
     })();
 
     const fileBtn = document.createElement('button'); fileBtn.textContent = 'open .glb…';
@@ -342,7 +519,8 @@
       renderer.setSize(window.innerWidth, window.innerHeight); controls.update();
     });
 
-    loadURL(DEFAULT_URL, 'DamagedHelmet.glb');
+    if (MODEL) loadURL(new URL(MODEL, location.href).href, decodeURIComponent(MODEL.split('/').pop()));
+    else loadURL(DEFAULT_URL, 'DamagedHelmet.glb');
     requestAnimationFrame(tick);
   </script>
 </body>

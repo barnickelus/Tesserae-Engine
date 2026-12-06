@@ -22,7 +22,7 @@ Tesserae-Engine/
 ├── shaders/                  # GPU shader programs
 ├── examples/                 # Example scenes and demos
 │   ├── primitive-cloud.html  # GPU-instanced tesserae perf benchmark
-│   ├── glb-sampler.html      # GLB → surface tesserae (form validation)
+│   ├── glb-sampler.html      # GLB → surface tesserae (form validation; ?model= a tess scene, in Cycles' light)
 │   ├── tessera-avatar.html   # Animated GLB → bone-skinned tesserae
 │   ├── semantic-tesserae.html # Region-based semantic sizing experiment
 │   ├── tessera-occupancy.html # Adaptive sparse-voxel tesserae with opacity
