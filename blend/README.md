@@ -307,9 +307,14 @@ unshadowed), so the candle's flicker comes through in the tiles while they keep
 Cycles' baked shadows. The light maps hold diffuse light only. Each tile adds
 its highlights from each light (GGX for the base layer and the clearcoat,
 following the camera), or the varnished desk would lose the candle's streak.
-On frame 49 of shot A, the desk's mean brightness went from .034 to .104
-(Cycles: .14), and the frame's median from .017 to .030 (Cycles: .036). Most of
-what's left is the dark mortar, about 15% of each surface. The mortar between tiles is the scene's own surfaces,
+The tiles are laid as blue noise: a tile is kept only if no tile of the same
+mesh, facing the same way, sits within 0.7 of its spacing, and each is 1.45 of
+its spacing wide (`&cover=`), so they overlap a little and leave no cracks.
+Scattered independently they covered about three quarters of each surface, and
+the dark mortar showed through as black cracks. The same-mesh rule matters: the
+desk's tiles under the page are hidden there and must not keep the page's own
+out. On frame 49 of shot A, against Cycles: desk .118 (.14), page .531 (.531),
+frame median .034 (.036). The mortar between tiles is the scene's own surfaces,
 dark. Tiles are seeded, so every frame and every load shows the same mosaic.
 It measures like the other engines (exposure, and each object's coverage and
 brightness), and has no lens blur. Shot A's moving version, 150k tiles at

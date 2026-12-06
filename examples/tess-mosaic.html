@@ -11,13 +11,14 @@
                         (blend/tess.py export SCENE --bake writes <path>.glb, .three.json and the light maps)
       &count=150000     how many tiles
       &prim=cube        tile shape: cube (flat tiles) or rounded
+      &cover=1.45       tile width, as a share of the spacing (above 1 they overlap: no cracks)
       &grout=off        no mortar between the tiles (the gaps show the sky)
       &frame=N          a scene with keys: show frame N (▶ play runs the shot)
       &still            one frame at the scene's own size (tools/tess-three.mjs --page, tess film --engine mosaic)
 
     Tiles: scattered over every surface as the shot's camera sees it along its whole path (even in the
-    picture, finer close up, sparse off screen), each sized to its own spacing, laid flat on the outside of
-    its surface with a random turn. Each rides with its object, so keyed objects carry their tiles.
+    picture, finer close up, sparse off screen) as blue noise, each sized to its own spacing and a little
+    wider, laid flat on the outside of its surface with a random turn and its own thickness. Each rides with its object, so keyed objects carry their tiles.
     Colour: what Cycles' light makes of that surface there: albedo times the baked light map, put through
     Blender's own look (the export's colour table); metals, which bake no diffuse light, are lit from the
     scene's lights. A keyed light (a candle's flicker) changes each tile by its own share of that light.
@@ -226,24 +227,56 @@ async function main() {
     fac[t] = f; total += area * f; cum[t] = total;
   }
 
-  // ---- the tiles
+  // ---- the tiles: blue noise, so they sit evenly (scattered independently, they clump and leave cracks)
+  // Candidates come area-weighted as above; one is kept only if no kept tile is within MIN of its own spacing.
+  // A spatial hash per spacing level (cells a power of two) keeps the search to the nearby cells.
   const rand = rng(7);
-  const n = COUNT;
-  const tp = new Float32Array(n * 3), tn = new Float32Array(n * 3), tw = new Float32Array(n), tt = new Uint32Array(n), tuv = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) {
+  const MIN = 0.7, COVER = +q.get('cover') || 1.45;        // keep-out (of the spacing), tile width (of the spacing)
+  const cap = COUNT;
+  let tp = new Float32Array(cap * 3), tn = new Float32Array(cap * 3), tw = new Float32Array(cap), tt = new Uint32Array(cap), tuv = new Float32Array(cap * 2);
+  const grids = new Map();                                 // level -> Map(cell key -> [tile])
+  const keyOf = (x, y, z) => ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) | 0;
+  const cp = [0, 0, 0], cnrm = [0, 0, 0];
+  let n = 0, tries = 0;
+  while (n < cap && tries < cap * 8) {
+    tries++;
     const x = rand() * total; let lo = 0, hi = triN - 1;
     while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < x) lo = m + 1; else hi = m; }
-    const t = lo, o = t * 9, a = t * 6;
+    const t = lo, o = t * 9;
     let u = rand(), w = rand(); if (u + w > 1) { u = 1 - u; w = 1 - w; } const z = 1 - u - w;
-    for (let c = 0; c < 3; c++) {
-      tp[i * 3 + c] = P[o + c] * z + P[o + 3 + c] * u + P[o + 6 + c] * w;
-      tn[i * 3 + c] = N[o + c] * z + N[o + 3 + c] * u + N[o + 6 + c] * w;
+    for (let c = 0; c < 3; c++) { cp[c] = P[o + c] * z + P[o + 3 + c] * u + P[o + 6 + c] * w; cnrm[c] = N[o + c] * z + N[o + 3 + c] * u + N[o + 6 + c] * w; }
+    const l = Math.hypot(cnrm[0], cnrm[1], cnrm[2]) || 1; cnrm[0] /= l; cnrm[1] /= l; cnrm[2] /= l;
+    const sp = Math.sqrt(total / (cap * fac[t])), r = MIN * sp, r2 = r * r, src = triSrc[t];
+    const L = Math.ceil(Math.log2(sp));
+    let near = false;
+    for (const [lv, grid] of grids) {                      // finer levels than one below this tile's are skipped
+      if (lv < L - 1) continue;
+      const cs = Math.pow(2, lv), span = Math.ceil(r / cs);
+      const ix = Math.floor(cp[0] / cs), iy = Math.floor(cp[1] / cs), iz = Math.floor(cp[2] / cs);
+      for (let dx = -span; dx <= span && !near; dx++) for (let dy = -span; dy <= span && !near; dy++) for (let dz = -span; dz <= span && !near; dz++) {
+        const cell = grid.get(keyOf(ix + dx, iy + dy, iz + dz)); if (!cell) continue;
+        for (const j of cell) {
+          const ex = tp[j * 3] - cp[0], ey = tp[j * 3 + 1] - cp[1], ez = tp[j * 3 + 2] - cp[2];
+          // only a tile of the same mesh, facing the same way, crowds this one: the desk under the page
+          // (hidden there) mustn't keep the page's own tiles out, nor a thin thing's back its front
+          if (ex * ex + ey * ey + ez * ez < r2 && triSrc[tt[j]] === src
+              && tn[j * 3] * cnrm[0] + tn[j * 3 + 1] * cnrm[1] + tn[j * 3 + 2] * cnrm[2] > 0.5) { near = true; break; }
+        }
+      }
+      if (near) break;
     }
-    const l = Math.hypot(tn[i * 3], tn[i * 3 + 1], tn[i * 3 + 2]) || 1;
-    tn[i * 3] /= l; tn[i * 3 + 1] /= l; tn[i * 3 + 2] /= l;
+    if (near) continue;
+    const i = n++, a = t * 6;
+    tp[i * 3] = cp[0]; tp[i * 3 + 1] = cp[1]; tp[i * 3 + 2] = cp[2];
+    tn[i * 3] = cnrm[0]; tn[i * 3 + 1] = cnrm[1]; tn[i * 3 + 2] = cnrm[2];
     tuv[i * 2] = UV[a] * z + UV[a + 2] * u + UV[a + 4] * w; tuv[i * 2 + 1] = UV[a + 1] * z + UV[a + 3] * u + UV[a + 5] * w;
-    tt[i] = t; tw[i] = Math.sqrt(total / (n * fac[t])) * 1.15;     // its spacing, a little over, so neighbours touch
+    tt[i] = t; tw[i] = sp * COVER;
+    if (!grids.has(L)) grids.set(L, new Map());
+    const g = grids.get(L), cs = Math.pow(2, L), k = keyOf(Math.floor(cp[0] / cs), Math.floor(cp[1] / cs), Math.floor(cp[2] / cs));
+    (g.get(k) || g.set(k, []).get(k)).push(i);
   }
+  tp = tp.subarray(0, n * 3); tn = tn.subarray(0, n * 3); tw = tw.subarray(0, n); tt = tt.subarray(0, n); tuv = tuv.subarray(0, n * 2);
+  window.tessTiles = { placed: n, tries };
 
   // ---- each tile's light: Cycles' (baked) at that point, and each keyed light's share of it
   const pixelsOf = new Map(), tx = [0, 0, 0];
@@ -321,8 +354,9 @@ async function main() {
     inv.copy(car.matrixWorld).invert();
     ids.forEach((i, j) => {
       nv.fromArray(tn, i * 3); qa.setFromUnitVectors(Z, nv); qt.setFromAxisAngle(Z, rand() * Math.PI);
-      const w = tw[i]; pv.fromArray(tp, i * 3).addScaledVector(nv, w * TILE / 2);
-      mw.compose(pv, qa.multiply(qt), sv.set(w, w, w * TILE));
+      const w = tw[i], h = w * TILE * (0.8 + 0.4 * rand());   // each at its own height: overlapping neighbours never z-fight
+      pv.fromArray(tp, i * 3).addScaledVector(nv, h / 2);
+      mw.compose(pv, qa.multiply(qt), sv.set(w, w, h));
       im.setMatrixAt(j, mw.premultiply(inv));
     });
     im.setColorAt(0, new THREE.Color());
