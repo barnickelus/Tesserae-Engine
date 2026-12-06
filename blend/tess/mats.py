@@ -68,7 +68,7 @@ def build(bpy, name, spec, lin):
         em = nt.nodes.new("ShaderNodeEmission"); bb = nt.nodes.new("ShaderNodeBlackbody")
         bb.inputs[0].default_value = spec.get("kelvin", 2100); em.inputs["Strength"].default_value = spec["emit_k"]
         nt.links.new(bb.outputs[0], em.inputs["Color"]); nt.links.new(em.outputs[0], nt.nodes["Material Output"].inputs["Surface"])
-        m["tess_emit_only"] = True
+        m["tess_emit_only"] = True; m["tess_kelvin"] = float(spec.get("kelvin", 2100)); m["tess_emit_k"] = float(spec["emit_k"])
         return m
     b = nt.nodes["Principled BSDF"]
     rgba = lambda c: tuple(lin(c)) + (1.0,)
@@ -85,6 +85,7 @@ def build(bpy, name, spec, lin):
     if spec["trans"]:
         b.inputs["Transmission Weight"].default_value = spec["trans"]; b.inputs["IOR"].default_value = spec["ior"]
     fn = spec.get("fn")
+    if fn: m["tess_fn"] = fn                                 # procedural: an export bakes it to images
 
     def texspace(tc):
         """Lay the texture in world space: the Object output of a coordinate node pointed at an empty at the origin."""

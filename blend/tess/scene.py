@@ -385,6 +385,11 @@ def main(job):
         sc, state = build(job["lines"], job.get("pass"))
         if job["cmd"] == "frame":
             out = frame(state)
+        elif job["cmd"] == "export":
+            from .export import export
+            fr = frame(state)
+            out = export(state, job["lines"], job)
+            out["frame"] = fr
         else:
             out = render(state, job["out"], measure=job.get("measure", True))
             fr = frame(state)

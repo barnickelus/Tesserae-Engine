@@ -134,3 +134,30 @@ class Info(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Three(unittest.TestCase):
+    """The three.js side's bookkeeping, without Blender or a browser."""
+
+    def cli(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tess_cli", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tess.py"))
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        return m
+
+    def test_export_cache_ignores_camera_and_render_but_not_the_set(self):
+        t = self.cli()
+        h = t.scene_hash(lang.load(SCENE), False)
+        moved = SCENE.replace("cam at=-0.1,-0.98,0.4", "cam at=-0.2,-0.9,0.45").replace("samples=96", "samples=8")
+        self.assertEqual(t.scene_hash(lang.load(moved), False), h)               # a new view needs no new GLB
+        self.assertNotEqual(t.scene_hash(lang.load(SCENE.replace("rot=-9", "rot=-12")), False), h)
+        self.assertNotEqual(t.scene_hash(lang.load(SCENE), True), h)             # baked is its own export
+
+    def test_engine_flags_fail_early_and_short(self):
+        t = self.cli()
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scenes", "first-sight-a.tess")
+        for args, want in ((["--engine", "thre"], "did you mean three"), (["--baked"], "--baked is for --engine three"),
+                           (["--engine", "three", "--baked", "--pass", "room"], "a pass needs live light")):
+            with self.assertRaises(TessError) as e:
+                t.main(["render", path] + args)
+            self.assertIn(want, str(e.exception))

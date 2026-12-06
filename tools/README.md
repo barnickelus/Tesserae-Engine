@@ -170,3 +170,16 @@ body per model), what it shows (connection state, costs, refusals, errors),
 and what it stores (never a key in Worker mode).
 
 The Worker's own unit tests are separate: `cd workers && npm test`.
+
+## tess scenes in three.js — `tess-three.mjs`
+
+```
+node tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off]
+```
+
+Draws a scene exported by `blend/tess.py export` (`<base>.glb` + `<base>.three.json`)
+with `examples/tess-view.html` in headless Chromium at the scene's own size, writes
+the PNG, and prints `@@TESS {json}`: exposure percentiles, clipping, and per object
+its share of the frame, box and mean brightness from an index pass, the numbers
+`blend/tess.py render` gives for a Cycles render. `blend/tess.py render --engine three`
+calls it; see `blend/README.md` for how its light is matched to Cycles.

@@ -6,6 +6,9 @@
   tess set    SCENE name.key=value ... change the file (+= and -= nudge; name.key=- clears)
   tess frame  SCENE                    where each object lands in the frame and how sharp it is; no render
   tess render SCENE [--pass P] [--draft] [--out F] [--with name.key=value ...] [--full] [--json]
+                   [--engine three [--baked]]  the same scene drawn by three.js instead of Cycles
+  tess export SCENE [--bake] [--out BASE]  a GLB and its lights and camera for three.js; --bake adds
+                                           Cycles' light (shadows, bounce) as light maps
 
 Blender: $TESS_BLENDER, else `blender` on the PATH.
 """
@@ -71,6 +74,44 @@ def run_blender(lines, cmd, **job):
     return out
 
 
+def scene_hash(lines, bake):
+    """What the GLB and its light maps depend on: everything but the camera, the render settings and passes."""
+    import hashlib
+    keep = [l.json() for l in lines if l.kind not in ("cam", "render", "pass")]
+    src = open(os.path.join(HERE, "tess", "kits.py")).read() + open(os.path.join(HERE, "tess", "mats.py")).read() + open(os.path.join(HERE, "tess", "export.py")).read()
+    return hashlib.sha1((json.dumps(keep, sort_keys=True) + str(bool(bake)) + src).encode()).hexdigest()[:16]
+
+
+def export(lines, base, bake):
+    """Export for three.js, rebuilding the GLB (and re-baking) only when what it depends on changed."""
+    h = scene_hash(lines, bake)
+    meta = base + ".three.json"
+    fresh = not (os.path.exists(meta) and os.path.exists(base + ".glb") and json.load(open(meta)).get("hash") == h)
+    res = run_blender(lines, "export", out=base, glb=fresh, bake=bool(bake), hash=h)
+    res["fresh"] = fresh
+    return res
+
+
+def three(base, out, pass_name, frame):
+    """Draw the exported scene with three.js in headless Chromium and measure it as Cycles' renders are."""
+    node = shutil.which("node")
+    if not node:
+        raise TessError("no node on the PATH (three.js renders run in headless Chromium through Node)")
+    script = os.path.join(os.path.dirname(HERE), "tools", "tess-three.mjs")
+    p = subprocess.run([node, script, base, out] + (["--pass", pass_name] if pass_name else []), capture_output=True, text=True)
+    tag = [l for l in p.stdout.splitlines() if l.startswith("@@TESS ")]
+    if not tag:
+        tail = [l for l in (p.stdout + p.stderr).splitlines() if l.strip()][-4:]
+        raise TessError("three.js render failed: " + " | ".join(tail))
+    res = json.loads(tag[-1][7:])
+    if "err" in res:
+        raise TessError(res["err"])
+    for k, row in res.get("obj", {}).items():
+        f = frame["obj"].get(k, {})
+        row["in"] = f.get("in"); row["blur"] = f.get("blur")
+    return res
+
+
 def n(x, d=2):
     s = f"{x:.{d}f}"
     return s[1:] if s.startswith("0.") else s.replace("-0.", "-.")
@@ -120,9 +161,9 @@ def main(argv):
     cmd, args = argv[0], argv[1:]
     if cmd == "info":
         print(lang.info(args[0] if args else None)); return 0
-    if cmd not in ("check", "set", "frame", "render"):
-        raise TessError(f"unknown command '{cmd}'{lang.near(cmd, ['check', 'info', 'set', 'frame', 'render'])}")
-    pos, o = opts(args, ["--draft", "--full", "--json", "--no-measure"], ["--pass", "--out"], ["--with"])
+    if cmd not in ("check", "set", "frame", "render", "export"):
+        raise TessError(f"unknown command '{cmd}'{lang.near(cmd, ['check', 'info', 'set', 'frame', 'render', 'export'])}")
+    pos, o = opts(args, ["--draft", "--full", "--json", "--no-measure", "--bake", "--baked"], ["--pass", "--out", "--engine"], ["--with"])
     if not pos:
         raise TessError(f"tess {cmd} needs a scene file")
     path = pos[0]; text = read(path)
@@ -148,16 +189,38 @@ def main(argv):
         c = res["cam"]
         print(f"cam lens {c['lens']:g}mm f{c['f']:g} focus {c['focus']}m hfov {c['hfov']}°")
         print(table(res)); return 0
-    stem = os.path.splitext(os.path.basename(path))[0] + (f"-{o['--pass']}" if o["--pass"] else "") + ("-draft" if o["--draft"] else "")
+    if cmd == "export":
+        base = os.path.abspath(o["--out"] or os.path.join(os.path.dirname(os.path.abspath(path)), "out",
+                                                          os.path.splitext(os.path.basename(path))[0] + ("-baked" if o["--bake"] else "")))
+        res = export(lines, base, o["--bake"])
+        print(f"ok {os.path.relpath(res['glb'])} ({os.path.getsize(res['glb']) // 1024} KB) + {os.path.basename(res['json'])}"
+              + (f" + {res['lightmaps']} light maps" if res["lightmaps"] else "") + f" {res['s']}s" + ("" if res.get("fresh", True) else " (unchanged; description only)"))
+        for l in res.get("log", []): print("  " + l)
+        return 0
+    engine = o["--engine"] or "cycles"
+    if engine not in ("cycles", "three"):
+        raise TessError(f"--engine is cycles or three{lang.near(engine, ['cycles', 'three'])}")
+    if o["--baked"] and engine != "three":
+        raise TessError("--baked is for --engine three (Cycles' light, baked into light maps for three.js)")
+    if o["--baked"] and o["--pass"]:
+        raise TessError("a pass needs live light: drop --baked (the light maps hold every light at once)")
+    stem = os.path.splitext(os.path.basename(path))[0] + (f"-{o['--pass']}" if o["--pass"] else "") + ("-draft" if o["--draft"] else "") \
+        + ("-three" + ("-baked" if o["--baked"] else "") if engine == "three" else "")
     out = os.path.abspath(o["--out"] or os.path.join(os.path.dirname(os.path.abspath(path)), "out", stem + ".png"))
     last = out + ".json"
     prev = json.load(open(last)) if os.path.exists(last) else None
-    res = run_blender(lines, "render", out=out, **{"pass": o["--pass"], "measure": not o["--no-measure"]})
+    if engine == "three":
+        base = os.path.join(os.path.dirname(os.path.abspath(path)), "out", os.path.splitext(os.path.basename(path))[0] + ("-baked" if o["--baked"] else ""))
+        ex = export(lines, base, o["--baked"])
+        res = three(base, out, o["--pass"], ex["frame"])
+    else:
+        res = run_blender(lines, "render", out=out, **{"pass": o["--pass"], "measure": not o["--no-measure"]})
     json.dump(res, open(last, "w"))
     if o["--json"]:
         print(json.dumps(res)); return 0
     rel = os.path.relpath(out)
-    print(f"ok {rel} {int(res['res'][0])}x{int(res['res'][1])} {res['spp']}spp {res['s']}s")
+    how = f"{res['spp']}spp" if engine == "cycles" else ("three.js, baked light" if o["--baked"] else "three.js, live light")
+    print(f"ok {rel} {int(res['res'][0])}x{int(res['res'][1])} {how} {res['s']}s")
     print(table(res, prev, o["--full"]))
     return 0
 

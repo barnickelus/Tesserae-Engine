@@ -48,6 +48,8 @@ python3 blend/tess.py check SCENE               # check it; no Blender
 python3 blend/tess.py set SCENE stick.watts=9 cam.at+=0,0,0.05 book3.rough=-
 python3 blend/tess.py frame SCENE               # where each object lands, how sharp; no render (under a second)
 python3 blend/tess.py render SCENE [--draft] [--pass room] [--with cam.lens=35] [--out F] [--full] [--json]
+python3 blend/tess.py render SCENE --engine three [--baked]   # the same scene drawn by three.js (below)
+python3 blend/tess.py export SCENE [--bake] [--out BASE]      # a GLB + its camera and lights, for three.js
 ```
 
 `set` rewrites only the lines it touches and keeps comments; `+=` and `-=`
@@ -56,7 +58,7 @@ patched scene must still check, or nothing is written. `--with` applies the same
 edits to one render without saving them. `--draft` renders at a quarter of the
 size and 16 samples.
 
-The same five commands are one MCP tool, `blend`, in the Tesserae MCP server
+The same commands are one MCP tool, `blend`, in the Tesserae MCP server
 (`mcp/server.mjs`), for clients without a shell; set `TESS_BLENDER` in the
 server's environment.
 
@@ -210,6 +212,79 @@ replace looking: they catch the mechanical mistakes (out of frame, hidden,
 too dark, clipped, soft) so that the picture is opened for judgement, at
 milestones, rather than after every edit.
 
+## The same scene in three.js
+
+`render --engine three` draws the scene file with three.js in headless Chromium
+and answers with the same table, so a scene can be checked in seconds and then
+put on a web page. `export` writes what the page needs:
+
+```
+scenes/out/first-sight-a.glb          meshes and materials (glTF), Y up; procedural materials
+                                      (the oak's grain, the feather) baked to textures first
+scenes/out/first-sight-a.three.json   camera, lights, sky, look, light groups, passes, objects
+scenes/out/looks/agx-mhc-40.bin       Blender's view transform and look, as a 3D colour table
+scenes/out/first-sight-a-baked.*      with --bake: and Cycles' light per part, as light maps
+```
+
+`examples/tess-view.html?scene=blend/scenes/out/first-sight-a` shows it, with
+orbiting and a button for each light-group pass (`&pass=candle`; `&light=live`
+ignores the light maps). The GLB is rebuilt, and the light re-baked, only when
+something other than the camera, the render settings or the passes changed.
+
+**Two ways to light it.** *Live*: three.js lights in Cycles' units, measured on
+a white plane against Cycles (a point or spot light of P watts is P/4π candela;
+an area light P/πA nits; the sky π × its strength as ambient), shadows from
+point and spot lights, and the lit room captured once around the look point for
+reflections and a first bounce. *Baked* (`--baked`, about 70 s more, once):
+Cycles bakes each part's diffuse light, direct and bounced, into a light map
+(denoised), and the live lights add only their highlights. Shadows from area
+lights, bounce light and contact shadows then come from Cycles.
+
+**The look is Blender's.** The frame is drawn linear, blurred for depth of
+field (the camera's f-stop and focus, as a thin lens like Cycles'), then mapped
+through a table the export samples from Blender's own AgX and look, so it is
+the same view transform, not an approximation of it.
+
+**One Cycles quirk is measured, not ignored.** Cycles shades a soft point light
+as a disc at its centre, and the candle's flame stands in that disc: it hides
+39% of the candle's light. Hiding the flame alone gives back exactly the
+three.js brightness. three.js lights have no size, so the export ray-casts that
+disc toward each part and the page dims the light by what is hidden
+(`glow_shade` in the description). Before this the candle was 1.5× too bright.
+
+Shot A, Cycles (96 samples, 111 s) against three.js, mean brightness per
+object (0–1, as displayed):
+
+| | Cycles | three.js live | three.js baked |
+|---|---|---|---|
+| p50 / p95 | .034 / .536 | .037 / .524 | .034 / .529 |
+| desk | .133 | .129 | .129 |
+| wall | .020 | .022 | .019 |
+| window | .194 | .197 | .195 |
+| page | .521 | .524 | .528 |
+| inkwell | .030 | .028 | .028 |
+| quill | .158 | .181 | .162 |
+| stick (candle) | .156 | .105 | .136 |
+| book1 / book2 | .019 / .178 | .039 / .236 | .035 / .208 |
+| book3 | .334 | .333 | .330 |
+| whole frame, mean error | | 5.1/255 (27.5 dB) | 4.3/255 (28.7 dB) |
+
+Coverage and boxes match Cycles to the hundredth: the geometry and camera are
+the same. A render takes about 12 s (5 s of Blender writing the camera and
+lights, 7 s for Chromium with software WebGL); a rebuilt GLB adds about 15 s,
+a bake about 70 s. In a browser with a GPU the scene runs live. The GLB is
+1.8 MB (JPEG textures), the light maps 5 MB.
+
+Where it still differs: the wax glows in Cycles by subsurface scattering and
+three.js has none (the bake recovers part of it); the right-hand books are lit
+by the rim area light, which casts no shadow in live three.js (the bake fixes
+the desk under them, not all of their own faces); feathers' translucency;
+brass reflects a capture taken at one point rather than the room around it.
+
+`tools/tess-three.mjs` is the headless half: it serves the repo, opens the
+page at the scene's size, writes the PNG and measures it with an index pass,
+the way `scene.py` measures a Cycles render.
+
 ## Files
 
 ```
@@ -219,6 +294,9 @@ blend/tess/spec.py       the core lines: render, world, pass, mat, light, cam
 blend/tess/kits.py       the kits
 blend/tess/mats.py       the material library
 blend/tess/scene.py      inside Blender: build, light-group passes, render, measure
+blend/tess/export.py     inside Blender: GLB, light maps, colour tables, the description for three.js
+examples/tess-view.html  the three.js page (live or baked light, passes, Blender's look, depth of field)
+tools/tess-three.mjs     the page in headless Chromium: PNG and measurements for `render --engine three`
 blend/scenes/            scenes (renders go to scenes/out/, not committed)
 blend/test/test_lang.py  python3 -m unittest discover -s blend/test
 ```
@@ -229,4 +307,5 @@ blend/test/test_lang.py  python3 -m unittest discover -s blend/test
   like First Sight's B and C.
 - One render for every light group (Cycles light-group passes) instead of a
   render per pass.
-- A three.js back end for instant previews of the same scene file.
+- three.js: shadows for area lights in live light; light-group passes in baked
+  light (one bake per group); subsurface scattering.

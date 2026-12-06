@@ -383,9 +383,9 @@ tool('forge_spawn', {
 // Blender, the lean way: blend/tess.py builds a .tess scene in headless Blender and answers in numbers (see blend/README.md).
 tool('blend', {
   title: 'Blender scene (tess)',
-  description: 'Work on a .tess scene for headless Blender (Cycles). cmd: info (kits, lines, materials; args: [kit] or ["mats"]) · check · set (args: edits like "cam.lens=50", "stick.watts+=2") · frame (where each object lands and how sharp; no render) · render (args: e.g. ["--draft"], ["--pass","room"], ["--with","cam.lens=35"]). render returns exposure, and per object its share of the frame, box, brightness and blur, not an image; set image:true to get the picture as well.',
+  description: 'Work on a .tess scene for headless Blender (Cycles), or three.js. cmd: info (kits, lines, materials; args: [kit] or ["mats"]) · check · set (args: edits like "cam.lens=50", "stick.watts+=2") · frame (where each object lands and how sharp; no render) · render (args: e.g. ["--draft"], ["--pass","room"], ["--with","cam.lens=35"]; ["--engine","three"] draws it with three.js in seconds, add "--baked" for Cycles\' light baked into light maps) · export (a GLB + lights/camera for three.js, args ["--bake"] for light maps; view with examples/tess-view.html?scene=<path without extension>). render returns exposure, and per object its share of the frame, box, brightness and blur, not an image; set image:true to get the picture as well.',
   inputSchema: {
-    cmd: z.enum(['info', 'check', 'set', 'frame', 'render']),
+    cmd: z.enum(['info', 'check', 'set', 'frame', 'render', 'export']),
     scene: z.string().optional().describe('Path of the .tess file (repo-relative or absolute). Not needed for info.'),
     args: z.array(z.string()).default([]),
     image: z.boolean().default(false).describe('render only: also return the picture (about 1.5k tokens)'),

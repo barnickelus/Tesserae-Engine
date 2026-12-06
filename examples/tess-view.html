@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tesserae · tess-view</title>
+  <!--
+    tess-view.html — a tess scene (blend/), drawn by three.js instead of Cycles.
+
+      ?scene=<path>     the export's base path, from the repo root, without extension:
+                        <path>.glb and <path>.three.json, as `blend/tess.py export` writes them
+      &pass=<name>      a light-group pass from the scene (only=/without= groups)
+      &light=live       ignore baked light maps and light the scene in real time
+      &env=off          no reflections (and, live, no first bounce) captured from the lit scene itself
+      &still            draw one frame at the scene's own size (headless renders: tools/tess-three.mjs)
+
+    Light: Cycles' watts in three.js units (point and spot P/4π candela, area P/πA nits, the sky π·strength
+    ambient), checked against Cycles on a white plane. Baked: Cycles' diffuse light (direct and bounced) as
+    light maps, with the live lights keeping only their highlights. Look: Blender's own view transform and
+    look, sampled into a 3D table by the export, applied to the linear frame here, so AgX is Blender's AgX.
+    Depth of field: Cycles' thin lens (the camera's f-stop and focus) as a gather blur on the linear frame (&dof=off).
+    Not here: area-light shadows (live), subsurface scattering, translucency.
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d7e0ea; }
+    canvas { display: block; }
+    #hud { position: fixed; top: env(safe-area-inset-top, 10px); left: 10px; padding: 9px 11px; border-radius: 9px;
+      background: rgba(10,14,20,.72); border: 1px solid rgba(255,255,255,.08); max-width: calc(100vw - 40px); }
+    #hud b { color: #8aa0b6; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+    #hud button { font: inherit; color: #cdd9e6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+      border-radius: 6px; padding: 4px 8px; margin: 6px 4px 0 0; cursor: pointer; }
+    #hud button.on { background: #2f6df0; border-color: #2f6df0; color: #fff; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud"><b>tess-view</b> <span id="what">loading…</span><div id="btns"></div></div>
+  <script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+const root = new URL('../', location.href);
+const at = (p) => new URL(p, root).href;
+const sceneBase = q.get('scene') || 'blend/scenes/out/first-sight-a';
+const base = at(sceneBase);
+const dir = base.slice(0, base.lastIndexOf('/') + 1);
+
+try {
+  await main();
+} catch (e) {
+  window.tessError = String(e && e.stack || e);
+  document.querySelector('#what').textContent = 'failed: ' + e;
+  console.error(e);
+}
+
+async function main() {
+  const meta = await (await fetch(base + '.three.json')).json();
+  const passName = q.get('pass');
+  const pass = passName ? meta.passes[passName] : null;
+  if (passName && !pass) throw new Error(`no pass "${passName}" (the scene has: ${Object.keys(meta.passes).join(', ') || 'none'})`);
+  const maps = meta.lightmaps || {};
+  const baked = Object.keys(maps).length > 0 && q.get('light') !== 'live';
+  if (baked && pass) throw new Error('a light-group pass needs live light: the light maps hold every light at once');
+  const live = pass ? (g) => (pass.only ? g === pass.only : g !== pass.without) : () => true;
+  const look = (pass && pass.look) || meta.look;
+  const exposure = pass && pass.exposure != null ? pass.exposure : meta.exposure;
+
+  // Baked light carries the diffuse part of every light already: the live lights add only their highlights.
+  if (baked) {
+    const c = THREE.ShaderChunk;
+    c.lights_physical_pars_fragment = c.lights_physical_pars_fragment
+      .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', '')
+      .replace('reflectedLight.directDiffuse += lightColor * material.diffuseColor * LTC_Evaluate( normal, viewDir, position, mat3( 1.0 ), rectCoords );', '');
+    c.lights_fragment_maps = c.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // the scene env: reflections only
+  }
+
+  const [W, H] = still ? meta.res : [innerWidth, innerHeight];
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(still ? 1 : Math.min(devicePixelRatio, 2));
+  renderer.setSize(W, H);
+  renderer.toneMapping = THREE.NoToneMapping;               // the finishing pass does the look
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const cam = meta.camera;
+  const camera = new THREE.PerspectiveCamera(50, W / H, 0.01, 200);
+  const fit = () => {                                      // Blender's sensor fit Auto: the sensor spans the longer side
+    const a = camera.aspect, h = 2 * Math.atan(cam.sensor / (2 * cam.lens));
+    camera.fov = THREE.MathUtils.radToDeg(a >= 1 ? 2 * Math.atan(Math.tan(h / 2) / a) : h);
+    camera.updateProjectionMatrix();
+  };
+  fit();
+  camera.position.fromArray(cam.pos); camera.up.fromArray(cam.up); camera.lookAt(...cam.target);
+
+  // ---- sky and lights, in Cycles' units
+  const wc = new THREE.Color().setRGB(...meta.world.color);
+  const sky = live(meta.world.group) ? meta.world.strength : 0;
+  scene.background = wc.clone().multiplyScalar(sky);
+  const envOn = q.get('env') !== 'off';
+  if (sky > 0 && !baked && !envOn) scene.add(new THREE.AmbientLight(wc, Math.PI * sky));   // with env, the capture holds the sky
+  RectAreaLightUniformsLib.init();
+  const lights = [];
+  for (const L of meta.lights) {
+    if (!live(L.group)) continue;
+    const col = new THREE.Color().setRGB(...L.color);
+    const pos = new THREE.Vector3().fromArray(L.pos), dirv = new THREE.Vector3().fromArray(L.dir);
+    let l;
+    if (L.type === 'point' || L.type === 'spot') {
+      const I = (L.watts / (4 * Math.PI)) * (1 - (L.glow_shade || 0));   // less what its own glow hides in Cycles
+      l = L.type === 'point' ? new THREE.PointLight(col, I, 0, 2) : new THREE.SpotLight(col, I, 0, L.cone / 2, L.blend, 2);
+      l.castShadow = true;
+      l.shadow.mapSize.set(1024, 1024);
+      l.shadow.camera.near = 0.005; l.shadow.camera.far = 30;
+      l.shadow.bias = -0.0004; l.shadow.normalBias = 0.002;
+      l.shadow.radius = 2 + 300 * (L.soft || 0);
+      if (l.isSpotLight) { l.target.position.copy(pos).add(dirv); scene.add(l.target); }
+    } else if (L.type === 'area') {
+      const [w, h] = L.size;
+      l = new THREE.RectAreaLight(col, L.watts / (Math.PI * w * h), w, h);
+    } else if (L.type === 'sun') {
+      l = new THREE.DirectionalLight(col, L.watts);
+      l.target.position.copy(pos).add(dirv); scene.add(l.target);
+    } else continue;
+    l.position.copy(pos);
+    if (l.isRectAreaLight) { l.up.fromArray(L.up); l.lookAt(pos.clone().add(dirv)); }
+    l.name = L.name;
+    scene.add(l); lights.push(l);
+  }
+
+  // ---- the meshes
+  const gltf = await new GLTFLoader().loadAsync(dir + meta.glb);
+  scene.add(gltf.scene);
+  const idx = {};                                          // mesh -> the tess object's index (0 is the sky)
+  const meshes = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    let p = o, name = null, group = null, part = null;
+    for (; p; p = p.parent) {
+      if (part == null && p.userData.tess_part) part = p.userData.tess_part;
+      if (p.userData.tess) { name = p.userData.tess; group = p.userData.tess_group ?? null; break; }
+    }
+    o.userData.tessName = name; o.userData.tessGroup = group; o.userData.tessPart = part;
+    o.userData.tessIndex = name && meta.objects[name] ? meta.objects[name].index : 0;
+    const m = o.material;
+    const glowOnly = !!(m.userData && m.userData.tess_emit_only);
+    o.castShadow = !glowOnly && !(m.transmission > 0);
+    o.receiveShadow = !glowOnly;
+    if (!live(group)) {                                    // outside the pass: glow goes dark, glow-only surfaces go
+      if (glowOnly) o.visible = false;
+      else if (m.emissiveIntensity > 0 && m.emissive && m.emissive.getHex()) { o.material = m.clone(); o.material.emissiveIntensity = 0; }
+    }
+    meshes.push(o);
+  });
+
+  // ---- baked light maps (one per part, on the part's one UV layout)
+  if (baked) {
+    const exr = new EXRLoader();
+    await Promise.all(meshes.map(async (o) => {
+      const rel = maps[o.userData.tessPart];
+      if (!rel) return;
+      const t = await exr.loadAsync(dir + rel);
+      flipRows(t.image);                                   // EXRLoader stores the bottom row first; glTF UVs start at the top
+      t.channel = 0; t.colorSpace = THREE.LinearSRGBColorSpace; t.needsUpdate = true;
+      o.material = o.material.clone();
+      o.material.lightMap = t; o.material.lightMapIntensity = Math.PI;
+    }));
+  }
+
+  // ---- reflections and a first bounce, from the scene itself: the lit room captured once around the look point
+  if (envOn) {
+    const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+    const cc = new THREE.CubeCamera(0.01, 200, cube);
+    cc.position.fromArray(cam.target);
+    renderer.shadowMap.needsUpdate = true;
+    cc.update(renderer, scene);
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromCubemap(cube.texture).texture;
+    pm.dispose(); cube.dispose();
+  }
+
+  // ---- the look: the linear frame through Blender's own view transform
+  const rt = new THREE.WebGLRenderTarget(W * renderer.getPixelRatio(), H * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
+  // The lens blur gathers from a frame without anti-aliasing, so every pixel's colour and depth are one surface's:
+  // an anti-aliased edge (or a filtered read) would carry a bright flame's colour under the wall's depth and smear it.
+  const rtTap = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  rtTap.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
+  rtTap.depthTexture.type = THREE.UnsignedIntType;
+  // Depth of field as Cycles' thin lens: blur diameter in pixels = k |d - s| / d, d the depth along the camera's axis
+  const lensF = cam.lens / 1000, dofOn = !!cam.f && q.get('dof') !== 'off';
+  const cocK = dofOn ? (lensF * lensF / (cam.f * (cam.focus - lensF))) / (cam.sensor / 1000) : 0;   // per pixel of width
+  const lutPath = meta.looks && meta.looks.tables[look];
+  if (look !== 'standard' && !lutPath) throw new Error(`no colour table for the look "${look}" (export the scene again)`);
+  const lut = lutPath ? await loadLut(dir + lutPath, meta.looks.n) : null;
+  const finish = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { src: { value: rt.texture }, taps: { value: rtTap.texture }, lut: { value: lut || new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1) },
+                expo: { value: Math.pow(2, exposure) }, lo: { value: meta.looks ? meta.looks.lo : 0 },
+                hi: { value: meta.looks ? meta.looks.hi : 1 }, n: { value: meta.looks ? meta.looks.n : 1 }, table: { value: lut ? 1 : 0 },
+                depth: { value: rtTap.depthTexture }, near: { value: camera.near }, far: { value: camera.far },
+                cocK: { value: 0 }, focus: { value: cam.focus }, texel: { value: new THREE.Vector2(1 / rt.width, 1 / rt.height) } },
+    vertexShader: `in vec3 position; out vec2 vUv;
+      void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: `precision highp float; precision highp sampler3D;
+      uniform sampler2D src, taps, depth; uniform sampler3D lut; uniform float expo, lo, hi, n, near, far, cocK, focus; uniform int table;
+      uniform vec2 texel;
+      in vec2 vUv; out vec4 color;
+      vec3 srgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+      float dist(vec2 uv) { float z = texture(depth, uv).x; return near * far / ((far - near) * z - far) * -1.0; }
+      float rad(float d) { return min(0.5 * cocK * abs(d - focus) / d, 24.0); }        // blur radius in pixels, capped
+      vec3 lens(vec2 uv) {
+        float dc = dist(uv), rc = rad(dc);
+        if (rc < 0.5) return texture(src, uv).rgb;           // in focus: the anti-aliased frame
+        vec3 sum = texture(taps, uv).rgb; float wsum = 1.0;
+        for (int i = 1; i < 48; i++) {                       // a Vogel disc the size of this pixel's own blur
+          float r = rc * sqrt(float(i) / 48.0), a = float(i) * 2.39996323;
+          vec2 o = vec2(cos(a), sin(a)) * r;
+          vec2 u = uv + o * texel;
+          float di = dist(u), ri = rad(di);
+          float w = (di >= dc - 0.02 || ri >= max(r, 2.0)) ? 1.0 : 0.0;   // only a well-blurred thing in front spreads over what is behind it
+          sum += texture(taps, u).rgb * w; wsum += w;
+        }
+        return sum / wsum;
+      }
+      void main() {
+        vec3 c = (cocK > 0.0 ? lens(vUv) : texture(src, vUv).rgb) * expo;
+        if (table == 0) { color = vec4(srgb(c), 1.0); return; }
+        vec3 s = clamp((log2(max(c, 1e-10) / 0.18) - lo) / (hi - lo), 0.0, 1.0);
+        color = vec4(texture(lut, (s * (n - 1.0) + 0.5) / n).rgb, 1.0);
+      }`,
+    depthTest: false, depthWrite: false,
+  });
+  const tri = new THREE.BufferGeometry();
+  tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const post = new THREE.Mesh(tri, finish); post.frustumCulled = false;
+  const postScene = new THREE.Scene(); postScene.add(post);
+  const postCam = new THREE.OrthographicCamera();
+  finish.uniforms.cocK.value = cocK * rt.width;
+
+  function draw(target = null) {
+    renderer.setRenderTarget(rt); renderer.render(scene, camera);
+    if (dofOn) { renderer.setRenderTarget(rtTap); renderer.render(scene, camera); }
+    renderer.setRenderTarget(target); renderer.render(postScene, postCam);
+    renderer.setRenderTarget(null);
+  }
+
+  // ---- measurement, as the Cycles renders are measured (display values; an index pass)
+  function readTarget(t) {
+    const a = new Uint8Array(t.width * t.height * 4);
+    renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, a);
+    return a;
+  }
+  function measure() {
+    const w = rt.width, h = rt.height;
+    const shot = new THREE.WebGLRenderTarget(w, h);
+    draw(shot); const img = readTarget(shot);
+    const ids = new THREE.WebGLRenderTarget(w, h);
+    const keep = new Map(); const bg = scene.background; scene.background = new THREE.Color(0, 0, 0);
+    const flat = {};
+    for (const o of meshes) {
+      keep.set(o, o.material);
+      const k = o.userData.tessIndex;
+      o.material = flat[k] || (flat[k] = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(k / 255, 0, 0) }));
+    }
+    renderer.setRenderTarget(ids); renderer.render(scene, camera); renderer.setRenderTarget(null);
+    for (const [o, m] of keep) o.material = m;
+    scene.background = bg;
+    const id = readTarget(ids);
+    shot.dispose(); ids.dispose();
+    const n = w * h, Y = new Float32Array(n);
+    let clip = 0, crush = 0;
+    const cnt = new Float64Array(256), lum = new Float64Array(256);
+    const box = Array.from({ length: 256 }, () => [w, h, -1, -1]);
+    for (let i = 0; i < n; i++) {
+      const r = img[i * 4] / 255, g = img[i * 4 + 1] / 255, b = img[i * 4 + 2] / 255;
+      const y = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      Y[i] = y;
+      if (Math.max(r, g, b) >= 0.99) clip++;
+      if (y <= 0.015) crush++;
+      const k = id[i * 4];
+      cnt[k]++; lum[k] += y;
+      const x = i % w, yy = h - 1 - Math.floor(i / w);  // rows are read bottom-up
+      const B = box[k];
+      if (x < B[0]) B[0] = x; if (yy < B[1]) B[1] = yy; if (x > B[2]) B[2] = x; if (yy > B[3]) B[3] = yy;
+    }
+    const s = Float32Array.from(Y).sort();
+    const pct = (p) => { const t = (p / 100) * (n - 1), i = Math.floor(t), f = t - i; return s[i] + (s[Math.min(i + 1, n - 1)] - s[i]) * f; };
+    const r3 = (x) => Math.round(x * 1000) / 1000, r2 = (x) => Math.round(x * 100) / 100;
+    const obj = {};
+    for (const [name, o] of Object.entries(meta.objects)) {
+      const k = o.index, row = { cov: r2((cnt[k] / n) * 100) };
+      if (cnt[k]) {
+        const B = box[k];
+        row.box = [r2(B[0] / w), r2(B[1] / h), r2((B[2] + 1) / w), r2((B[3] + 1) / h)];
+        row.luma = r3(lum[k] / cnt[k]);
+      }
+      obj[name] = row;
+    }
+    return { res: [w, h],
+             exp: { p5: r3(pct(5)), p50: r3(pct(50)), p95: r3(pct(95)), clip: r2((clip / n) * 100), crush: Math.round((crush / n) * 1000) / 10 },
+             obj, bg: Math.round((cnt[0] / n) * 1000) / 10 };
+  }
+  window.tessMeasure = measure;
+
+  // ---- go
+  const what = `${sceneBase.split('/').pop()} · ${baked ? 'baked light' : 'live light'}${envOn ? ' + scene env' : ''}${passName ? ' · pass ' + passName : ''} · ${look}`;
+  document.querySelector('#what').textContent = what;
+  draw();
+  if (still) { window.tessReady = true; return; }
+
+  const btns = document.querySelector('#btns');
+  const link = (label, params, on) => {
+    const b = document.createElement('button'); b.textContent = label; if (on) b.className = 'on';
+    b.onclick = () => { const u = new URLSearchParams(location.search); for (const [k, v] of Object.entries(params)) v == null ? u.delete(k) : u.set(k, v); location.search = u; };
+    btns.appendChild(b);
+  };
+  link('all light', { pass: null }, !passName);
+  for (const p of Object.keys(meta.passes)) link('pass ' + p, { pass: p, light: 'live' }, passName === p);
+  if (Object.keys(maps).length) link(baked ? 'baked ✓' : 'baked', { light: baked ? 'live' : null, pass: null }, baked);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.fromArray(cam.target); controls.update();
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; fit();
+    const pr = renderer.getPixelRatio(); rt.setSize(innerWidth * pr, innerHeight * pr); rtTap.setSize(innerWidth * pr, innerHeight * pr);
+    finish.uniforms.texel.value.set(1 / rt.width, 1 / rt.height); finish.uniforms.cocK.value = cocK * rt.width;
+  });
+  renderer.setAnimationLoop(() => { controls.update(); draw(); });
+  window.tessReady = true;
+}
+
+function flipRows(im) {
+  const { width: w, height: h, data } = im, row = w * (data.length / (w * h));
+  const tmp = data.slice(0, row);
+  for (let y = 0; y < h >> 1; y++) {
+    const a = y * row, b = (h - 1 - y) * row;
+    tmp.set(data.subarray(a, a + row)); data.copyWithin(a, b, b + row); data.set(tmp, b);
+  }
+}
+
+async function loadLut(url, n) {
+  const raw = new Uint16Array(await (await fetch(url)).arrayBuffer());
+  if (raw.length !== n * n * n * 3) throw new Error(`colour table ${url}: ${raw.length} values, expected ${n * n * n * 3}`);
+  const half = new Uint16Array(n * n * n * 4), one = THREE.DataUtils.toHalfFloat(1);
+  for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) {
+    half[j] = THREE.DataUtils.toHalfFloat(raw[i] / 65535);
+    half[j + 1] = THREE.DataUtils.toHalfFloat(raw[i + 1] / 65535);
+    half[j + 2] = THREE.DataUtils.toHalfFloat(raw[i + 2] / 65535);
+    half[j + 3] = one;
+  }
+  const t = new THREE.Data3DTexture(half, n, n, n);
+  t.format = THREE.RGBAFormat; t.type = THREE.HalfFloatType;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
+  t.unpackAlignment = 1; t.needsUpdate = true;
+  return t;
+}
+  </script>
+</body>
+</html>
