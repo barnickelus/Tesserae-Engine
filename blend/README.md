@@ -52,6 +52,7 @@ python3 blend/tess.py render SCENE [--draft] [--pass room] [--with cam.lens=35] 
 python3 blend/tess.py render SCENE --frame 48   # a still from a moving shot
 python3 blend/tess.py render SCENE --engine three [--baked]   # the same scene drawn by three.js (below)
 python3 blend/tess.py film SCENE [--frames A-B] [--every N] [--draft] [--engine three]   # a moving shot (below)
+python3 blend/tess.py film SCENE --engine mosaic   # the moving shot, rebuilt from tesserae (below)
 python3 blend/tess.py export SCENE [--bake] [--out BASE]      # a GLB + its camera and lights, for three.js
 ```
 
@@ -297,6 +298,21 @@ stays on the tiles. `&colour=albedo` lights the tiles with the page's own lamps
 instead, and works for an export without `--bake`. In a browser, 250k cube
 tiles took 20 s to sample and colour in software rendering (no GPU).
 
+**A moving mosaic.** `--engine mosaic` (for `render` and `film`) draws the scene
+with `examples/tess-mosaic.html`, built for films. The tiles are spread as the
+camera sees them along its whole path. Each tile rides with its object, so
+keyed objects carry their tiles. The camera follows the keys. A keyed light
+changes each tile by that light's share of the light there (worked out
+unshadowed), so the candle's flicker comes through in the tiles while they keep
+Cycles' baked shadows. The mortar between tiles is the scene's own surfaces,
+dark. Tiles are seeded, so every frame and every load shows the same mosaic.
+It measures like the other engines (exposure, and each object's coverage and
+brightness), and has no lens blur. Shot A's moving version, 150k tiles at
+1600×900: about 11 s a frame here, in software rendering. The page itself
+plays the shot in real time on a GPU: open
+`examples/tess-mosaic.html?scene=blend/scenes/out/first-sight-a-move-baked`
+and press ▶ play.
+
 `tools/tess-three.mjs` is the headless half: it serves the repo, opens the
 page at the scene's size, writes the PNG and measures it with an index pass,
 the way `scene.py` measures a Cycles render.
@@ -374,6 +390,7 @@ blend/tess/scene.py      inside Blender: build, light-group passes, keys, render
 blend/tess/anim.py       the in-betweens of key lines (no Blender; three.js plays the same numbers)
 blend/tess/export.py     inside Blender: GLB, light maps, colour tables, the description for three.js
 examples/tess-view.html  the three.js page (live or baked light, passes, Blender's look, depth of field)
+examples/tess-mosaic.html  the scene as a moving mosaic of tiles in Cycles' baked light (--engine mosaic)
 tools/tess-three.mjs     the page in headless Chromium: PNG and measurements for `render --engine three`
 blend/scenes/            scenes (renders go to scenes/out/, not committed)
 blend/test/test_lang.py  python3 -m unittest discover -s blend/test

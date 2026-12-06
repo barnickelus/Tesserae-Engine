@@ -176,6 +176,7 @@ The Worker's own unit tests are separate: `cd workers && npm test`.
 ```
 node tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off] [--frame N]
 node tess-three.mjs <base> <outdir> --frames 1,5,9,...      # a moving shot: one page load, f0001.png ... and a measurement each
+node tess-three.mjs <base> <out.png> --page examples/tess-mosaic.html   # another page with the same hooks (the mosaic)
 ```
 
 Draws a scene exported by `blend/tess.py export` (`<base>.glb` + `<base>.three.json`)

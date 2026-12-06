@@ -9,7 +9,8 @@
   tess render SCENE [--pass P] [--draft] [--out F] [--with name.key=value ...] [--full] [--json]
                    [--frame N]             a still at frame N of a keyed scene
                    [--engine three [--baked]]  the same scene drawn by three.js instead of Cycles
-  tess film   SCENE [--frames A-B] [--every N] [--draft] [--pass P] [--engine three [--baked]] [--out DIR]
+                   [--engine mosaic]       the scene rebuilt from tesserae, in Cycles' baked light
+  tess film   SCENE [--frames A-B] [--every N] [--draft] [--pass P] [--engine three [--baked]|mosaic] [--out DIR]
                                            every frame of the keys (or A-B) as PNGs, an mp4, and the range
                                            of each object's numbers over the shot, with warnings by frame
   tess export SCENE [--bake] [--out BASE]  a GLB and its lights and camera for three.js; --bake adds
@@ -104,14 +105,40 @@ def export(lines, base, bake):
     return res
 
 
-def three(base, out, pass_name, frame, at=None, frames=None):
+PAGES = {"three": "examples/tess-view.html", "mosaic": "examples/tess-mosaic.html"}
+
+
+def engine_of(o):
+    """--engine and --baked, checked: (engine, baked). The mosaic always takes Cycles' baked light."""
+    engine = o["--engine"] or "cycles"
+    if engine not in ("cycles", "three", "mosaic"):
+        raise TessError(f"--engine is cycles, three or mosaic{lang.near(engine, ['cycles', 'three', 'mosaic'])}")
+    if o["--baked"] and engine == "cycles":
+        raise TessError("--baked is for --engine three (Cycles' light, baked into light maps for three.js)")
+    baked = o["--baked"] or engine == "mosaic"
+    if baked and o["--pass"]:
+        raise TessError("a pass needs live light: drop --baked (the light maps hold every light at once)" if engine == "three"
+                        else "the mosaic takes every light at once from the light maps: drop --pass")
+    return engine, baked
+
+
+def engine_stem(engine, baked):
+    return {"cycles": "", "three": "-three" + ("-baked" if baked else ""), "mosaic": "-mosaic"}[engine]
+
+
+def engine_how(engine, baked, res):
+    return {"cycles": f"{res.get('spp')}spp", "three": "three.js, baked light" if baked else "three.js, live light",
+            "mosaic": f"mosaic, {res.get('tiles') or (res.get('frames') or [{}])[0].get('tiles', '?')} tiles in Cycles' baked light"}[engine]
+
+
+def three(base, out, pass_name, frame, at=None, frames=None, page="three"):
     """Draw the exported scene with three.js in headless Chromium and measure it as Cycles' renders are.
     With frames, out is a folder and every frame is drawn into it as f0001.png ...; frame is then a list of framings."""
     node = shutil.which("node")
     if not node:
         raise TessError("no node on the PATH (three.js renders run in headless Chromium through Node)")
     script = os.path.join(os.path.dirname(HERE), "tools", "tess-three.mjs")
-    extra = (["--pass", pass_name] if pass_name else []) + (["--frame", str(at)] if at is not None else []) \
+    extra = ["--page", PAGES[page]] + (["--pass", pass_name] if pass_name else []) + (["--frame", str(at)] if at is not None else []) \
         + (["--frames", ",".join(map(str, frames))] if frames else [])
     p = subprocess.run([node, script, base, out] + extra, capture_output=True, text=True)
     tag = [l for l in p.stdout.splitlines() if l.startswith("@@TESS ")]
@@ -124,7 +151,7 @@ def three(base, out, pass_name, frame, at=None, frames=None):
     for r, fr in (zip(res["frames"], frame) if frames else [(res, frame)]):
         for k, row in r.get("obj", {}).items():
             f = fr["obj"].get(k, {})
-            row["in"] = f.get("in"); row["blur"] = f.get("blur")
+            row["in"] = f.get("in"); row["blur"] = f.get("blur") if page == "three" else None   # the mosaic has no lens blur
         r["cam"] = fr.get("cam")
     return res
 
@@ -255,28 +282,22 @@ def _close(a, b):
 
 def film(path, lines, o):
     """Every frame of the shot, drawn and measured; then an mp4 and the range of each number over the shot."""
-    engine = o["--engine"] or "cycles"
-    if engine not in ("cycles", "three"):
-        raise TessError(f"--engine is cycles or three{lang.near(engine, ['cycles', 'three'])}")
-    if o["--baked"] and engine != "three":
-        raise TessError("--baked is for --engine three")
-    if o["--baked"] and o["--pass"]:
-        raise TessError("a pass needs live light: drop --baked")
+    engine, baked = engine_of(o)
     fs = frame_list(o["--frames"], o["--every"], lines)
     every = int(o["--every"] or 1)
     r = next((l for l in lines if l.kind == "render"), None)
     fps = r.v["fps"] if r else 24
     stem = os.path.splitext(os.path.basename(path))[0] + (f"-{o['--pass']}" if o["--pass"] else "") + ("-draft" if o["--draft"] else "") \
-        + ("-three" + ("-baked" if o["--baked"] else "") if engine == "three" else "")
+        + engine_stem(engine, baked)
     d = os.path.abspath(o["--out"] or os.path.join(os.path.dirname(os.path.abspath(path)), "out", stem + ".film"))
     os.makedirs(d, exist_ok=True)
     for f in glob.glob(os.path.join(d, "f*.png")): os.remove(f)
-    if engine == "three":
-        base = os.path.join(os.path.dirname(os.path.abspath(path)), "out", os.path.splitext(os.path.basename(path))[0] + ("-baked" if o["--baked"] else ""))
-        ex = export(lines, base, o["--baked"])
+    if engine != "cycles":
+        base = os.path.join(os.path.dirname(os.path.abspath(path)), "out", os.path.splitext(os.path.basename(path))[0] + ("-baked" if baked else ""))
+        ex = export(lines, base, baked)
         sweep = run_blender(lines, "frame", frames=[fs[0], fs[-1], every])["frames"]
-        res = three(base, d, o["--pass"], sweep, frames=fs)
-        how = "three.js, baked light" if o["--baked"] else "three.js, live light"
+        res = three(base, d, o["--pass"], sweep, frames=fs, page=engine)
+        how = engine_how(engine, baked, res)
         for l in ex.get("log", []): print("  " + l)
     else:
         res = run_blender(lines, "film", out=d, frames=[fs[0], fs[-1], every], frames_list=fs,
@@ -368,30 +389,24 @@ def main(argv):
         return 0
     if cmd == "film":
         return film(path, lines, o)
-    engine = o["--engine"] or "cycles"
-    if engine not in ("cycles", "three"):
-        raise TessError(f"--engine is cycles or three{lang.near(engine, ['cycles', 'three'])}")
-    if o["--baked"] and engine != "three":
-        raise TessError("--baked is for --engine three (Cycles' light, baked into light maps for three.js)")
-    if o["--baked"] and o["--pass"]:
-        raise TessError("a pass needs live light: drop --baked (the light maps hold every light at once)")
+    engine, baked = engine_of(o)
     stem = os.path.splitext(os.path.basename(path))[0] + (f"-{o['--pass']}" if o["--pass"] else "") + ("-draft" if o["--draft"] else "") \
-        + ("-three" + ("-baked" if o["--baked"] else "") if engine == "three" else "")
+        + engine_stem(engine, baked)
     out = os.path.abspath(o["--out"] or os.path.join(os.path.dirname(os.path.abspath(path)), "out", stem + ".png"))
     last = out + ".json"
     prev = json.load(open(last)) if os.path.exists(last) else None
-    if engine == "three":
-        base = os.path.join(os.path.dirname(os.path.abspath(path)), "out", os.path.splitext(os.path.basename(path))[0] + ("-baked" if o["--baked"] else ""))
-        ex = export(lines, base, o["--baked"])
+    if engine != "cycles":
+        base = os.path.join(os.path.dirname(os.path.abspath(path)), "out", os.path.splitext(os.path.basename(path))[0] + ("-baked" if baked else ""))
+        ex = export(lines, base, baked)
         fr = ex["frame"] if at is None else run_blender(lines, "frame", frame=at)   # the framing at that frame
-        res = three(base, out, o["--pass"], fr, at=at)
+        res = three(base, out, o["--pass"], fr, at=at, page=engine)
     else:
         res = run_blender(lines, "render", out=out, frame=at, **{"pass": o["--pass"], "measure": not o["--no-measure"]})
     json.dump(res, open(last, "w"))
     if o["--json"]:
         print(json.dumps(res)); return 0
     rel = os.path.relpath(out)
-    how = f"{res['spp']}spp" if engine == "cycles" else ("three.js, baked light" if o["--baked"] else "three.js, live light")
+    how = engine_how(engine, baked, res)
     print(f"ok {rel} {int(res['res'][0])}x{int(res['res'][1])} {how} {res['s']}s")
     print(table(res, prev, o["--full"]))
     return 0

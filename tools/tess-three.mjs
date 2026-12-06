@@ -4,6 +4,7 @@
 //
 //   node tools/tess-three.mjs <base> <out.png> [--pass P] [--light live] [--env off] [--dof off] [--frame N]
 //   node tools/tess-three.mjs <base> <outdir> --frames 1,5,9,...    one page load, every frame drawn and measured
+//   --page examples/tess-mosaic.html   draw with another page that keeps the same hooks (the mosaic)
 //     <base>  the export without extension: <base>.glb, <base>.three.json (blend/tess.py export)
 //
 // Prints one line `@@TESS {json}` (or `@@TESS {"err": ...}`); with --frames, {frames: [...], s}. Fully offline: three.js comes from tools/node_modules.
@@ -24,6 +25,7 @@ const EXE = process.env.CHROMIUM_PATH || [`${PW}/chromium`, ...(fs.existsSync(PW
 const args = process.argv.slice(2);
 const flag = (k) => { const i = args.indexOf(k); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
 const passName = flag('--pass'), light = flag('--light'), env = flag('--env'), dof = flag('--dof');
+const page = flag('--page') || 'examples/tess-view.html';
 const atFrame = flag('--frame'), frameList = (flag('--frames') || '').split(',').filter(Boolean).map(Number);
 const [baseArg, outArg] = args;
 const say = (o) => console.log('@@TESS ' + JSON.stringify(o));
@@ -57,39 +59,39 @@ const browser = await chromium.launch({
 let result;
 try {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
-  const page = await ctx.newPage();
-  await page.route('**unpkg.com/**', (route) => {
+  const pg = await ctx.newPage();
+  await pg.route('**unpkg.com/**', (route) => {
     const rel = new URL(route.request().url()).pathname.replace(/^\/three@[^/]+\//, '');
     try { route.fulfill({ body: fs.readFileSync(path.join(TMOD, rel)), headers: { 'Content-Type': 'text/javascript' } }); }
     catch { route.abort(); }
   });
   const errs = [];
-  page.on('pageerror', e => errs.push(String(e).slice(0, 300)));
-  page.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
+  pg.on('pageerror', e => errs.push(String(e).slice(0, 300)));
+  pg.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
   const q = new URLSearchParams({ scene: '/@scene/' + path.basename(base), still: '' });
   if (passName) q.set('pass', passName);
   if (light) q.set('light', light);
   if (env) q.set('env', env);
   if (dof) q.set('dof', dof);
   if (atFrame != null) q.set('frame', atFrame);
-  await page.goto(`http://localhost:${port}/examples/tess-view.html?${q}`, { waitUntil: 'load', timeout: 60000 });
-  await page.waitForFunction(() => window.tessReady || window.tessError, null, { timeout: 180000 });
-  const err = await page.evaluate(() => window.tessError);
+  await pg.goto(`http://localhost:${port}/${page}?${q}`, { waitUntil: 'load', timeout: 60000 });
+  await pg.waitForFunction(() => window.tessReady || window.tessError, null, { timeout: 180000 });
+  const err = await pg.evaluate(() => window.tessError);
   if (err) throw new Error(err.split('\n')[0]);
   if (frameList.length) {
-    if (!(await page.evaluate(() => window.tessAnim))) throw new Error('the export has no motion (no key lines)');
+    if (!(await pg.evaluate(() => window.tessAnim))) throw new Error('the export has no motion (no key lines)');
     fs.mkdirSync(out, { recursive: true });
     const frames = [];
     for (const f of frameList) {
-      await page.evaluate((n) => window.tessFrame(n), f);
+      await pg.evaluate((n) => window.tessFrame(n), f);
       const img = path.join(out, `f${String(f).padStart(4, '0')}.png`);
-      await page.screenshot({ path: img, timeout: 120000 });
-      frames.push({ f, img, ...(await page.evaluate(() => window.tessMeasure())) });
+      await pg.screenshot({ path: img, timeout: 120000 });
+      frames.push({ f, img, ...(await pg.evaluate(() => window.tessMeasure())) });
     }
     result = { frames, dir: out, s: Math.round((Date.now() - t0) / 100) / 10 };
   } else {
-    await page.screenshot({ path: out, timeout: 120000 });
-    const m = await page.evaluate(() => window.tessMeasure());
+    await pg.screenshot({ path: out, timeout: 120000 });
+    const m = await pg.evaluate(() => window.tessMeasure());
     result = { img: out, s: Math.round((Date.now() - t0) / 100) / 10, ...m };
   }
   if (errs.length) result.warn = errs.slice(0, 3);

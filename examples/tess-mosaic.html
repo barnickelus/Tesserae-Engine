@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tesserae · tess-mosaic</title>
+  <!--
+    tess-mosaic.html — a tess scene (blend/) rebuilt from tesserae, in Cycles' light, and played as a film.
+
+      ?scene=<path>     a baked export's base path from the repo root, without extension
+                        (blend/tess.py export SCENE --bake writes <path>.glb, .three.json and the light maps)
+      &count=150000     how many tiles
+      &prim=cube        tile shape: cube (flat tiles) or rounded
+      &grout=off        no mortar between the tiles (the gaps show the sky)
+      &frame=N          a scene with keys: show frame N (▶ play runs the shot)
+      &still            one frame at the scene's own size (tools/tess-three.mjs --page, tess film --engine mosaic)
+
+    Tiles: scattered over every surface as the shot's camera sees it along its whole path (even in the
+    picture, finer close up, sparse off screen), each sized to its own spacing, laid flat on the outside of
+    its surface with a random turn. Each rides with its object, so keyed objects carry their tiles.
+    Colour: what Cycles' light makes of that surface there: albedo times the baked light map, put through
+    Blender's own look (the export's colour table); metals, which bake no diffuse light, are lit from the
+    scene's lights. A keyed light (a candle's flicker) changes each tile by its own share of that light.
+    The mortar is the scene's own surfaces, dark.
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d7e0ea; }
+    canvas { display: block; }
+    #hud { position: fixed; top: 12px; left: 12px; padding: 8px 10px; border-radius: 8px;
+      background: rgba(10,14,20,.72); border: 1px solid rgba(255,255,255,.08); max-width: calc(100vw - 40px); }
+    #hud b { color: #8aa0b6; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+    #hud button { font: inherit; color: #cdd9e6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+      border-radius: 6px; padding: 4px 8px; margin: 6px 4px 0 0; cursor: pointer; }
+    #hud button.on { background: #2f6df0; border-color: #2f6df0; color: #fff; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud"><b>tess-mosaic</b> <span id="what">loading…</span><div id="btns"></div></div>
+  <script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+const root = new URL('../', location.href);
+const sceneBase = q.get('scene') || 'blend/scenes/out/first-sight-a-move-baked';
+const base = new URL(sceneBase, root).href;
+const dir = base.slice(0, base.lastIndexOf('/') + 1);
+const COUNT = +q.get('count') || 150000;
+const TILE = 0.15;                                         // a tile's thickness, as a share of its width
+const GROUT = new THREE.Color().setRGB(0.0025, 0.002, 0.0016);   // the mortar, linear: darker than anything lit
+const SPLIT = 0.06;                                        // triangles longer than this (m) are split before weighting
+
+try {
+  await main();
+} catch (e) {
+  window.tessError = String(e && e.stack || e);
+  document.querySelector('#what').textContent = 'failed: ' + e;
+  console.error(e);
+}
+
+function rng(seed) {                                       // mulberry32: the same mosaic on every load
+  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+async function main() {
+  const meta = await (await fetch(base + '.three.json')).json();
+  const maps = meta.lightmaps || {};
+  if (!Object.keys(maps).length) throw new Error('the mosaic takes its light from the light maps: export the scene with --bake');
+  const anim = meta.anim, T = anim ? anim.tracks : {};
+  const track = (k, f) => { const t = T[k]; if (!t || f == null) return undefined; return t[Math.max(0, Math.min(t.length - 1, Math.round(f) - anim.start))]; };
+
+  const [W, H] = still ? meta.res : [innerWidth, innerHeight];
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(still ? 1 : Math.min(devicePixelRatio, 2));
+  renderer.setSize(W, H);
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, W / H, 0.01, 200);
+  const cam = { ...meta.camera };
+  const fovFor = (c, aspect) => {                          // Blender's sensor fit Auto: the sensor spans the longer side
+    const h = 2 * Math.atan(c.sensor / (2 * c.lens));
+    return THREE.MathUtils.radToDeg(aspect >= 1 ? 2 * Math.atan(Math.tan(h / 2) / aspect) : h);
+  };
+  const placeCam = (c) => {
+    camera.fov = fovFor(c, camera.aspect); camera.updateProjectionMatrix();
+    camera.position.fromArray(c.pos); camera.up.fromArray(c.up); camera.lookAt(...c.target);
+  };
+  const camAt = (f) => {                                   // the shot's camera at frame f
+    const c = { ...meta.camera };
+    if (anim && f != null) for (const k of ['pos', 'target', 'up', 'lens']) { const v = track('camera.' + k, f); if (v !== undefined) c[k] = v; }
+    return c;
+  };
+
+  // ---- Blender's look, on the CPU: linear scene light -> display sRGB
+  const lp = meta.looks && meta.looks.tables[meta.look];
+  const lut = lp ? new Uint16Array(await (await fetch(dir + lp)).arrayBuffer()) : null;
+  const LN = meta.looks ? meta.looks.n : 1, LO = meta.looks ? meta.looks.lo : 0, HI = meta.looks ? meta.looks.hi : 1;
+  const EXPO = Math.pow(2, meta.exposure || 0);
+  const s3 = [0, 0, 0], i3 = [0, 0, 0], f3 = [0, 0, 0];
+  function grade(r, g, b, out, o) {
+    s3[0] = r * EXPO; s3[1] = g * EXPO; s3[2] = b * EXPO;
+    if (!lut) {
+      for (let c = 0; c < 3; c++) { const x = Math.min(1, Math.max(0, s3[c])); out[o + c] = x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; }
+      return;
+    }
+    for (let c = 0; c < 3; c++) {
+      const x = Math.min(1, Math.max(0, (Math.log2(Math.max(s3[c], 1e-10) / 0.18) - LO) / (HI - LO))) * (LN - 1);
+      i3[c] = Math.min(Math.floor(x), LN - 2); f3[c] = x - i3[c];
+    }
+    let r0 = 0, g0 = 0, b0 = 0;
+    for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const w = (dx ? f3[0] : 1 - f3[0]) * (dy ? f3[1] : 1 - f3[1]) * (dz ? f3[2] : 1 - f3[2]);
+      const j = (((i3[2] + dz) * LN + i3[1] + dy) * LN + i3[0] + dx) * 3;
+      r0 += w * lut[j]; g0 += w * lut[j + 1]; b0 += w * lut[j + 2];
+    }
+    out[o] = r0 / 65535; out[o + 1] = g0 / 65535; out[o + 2] = b0 / 65535;
+  }
+  const toLinear = (x) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+
+  // ---- the scene: its surfaces (the mortar), their light maps
+  const gltf = await new GLTFLoader().loadAsync(dir + meta.glb);
+  scene.add(gltf.scene);
+  gltf.scene.updateMatrixWorld(true);
+  const exr = new EXRLoader().setDataType(THREE.FloatType);
+  const lm = {};
+  await Promise.all(Object.entries(maps).map(async ([p, rel]) => { lm[p] = await exr.loadAsync(dir + rel); }));
+
+  // Every triangle, in world space, with its material, light map and carrier (the keyed object it rides with).
+  const meshes = []; gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  const carriers = [gltf.scene], srcs = [];
+  let triN = 0;
+  for (const o of meshes) {
+    const g = o.geometry; triN += (g.index ? g.index.count : g.attributes.position.count) / 3;
+  }
+  let P = new Float32Array(triN * 9), N = new Float32Array(triN * 9), UV = new Float32Array(triN * 6);
+  let triSrc = new Uint32Array(triN), triCar = new Uint16Array(triN);
+  let t0 = 0;
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const o of meshes) {
+    let car = null, part = null, name = null;
+    for (let p = o; p; p = p.parent) {
+      if (part == null && p.userData.tess_part) part = p.userData.tess_part;
+      if (name == null && p.userData.tess) name = p.userData.tess;
+      if (!car && p.userData.tess_root) car = p;
+    }
+    car = car || gltf.scene;
+    if (!carriers.includes(car)) carriers.push(car);
+    const m = o.material;
+    srcs.push({ material: m, part, index: name && meta.objects[name] ? meta.objects[name].index : 0,
+                glowOnly: !!(m.userData && m.userData.tess_emit_only) });
+    const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+    nm.getNormalMatrix(o.matrixWorld);
+    const n = (g.index ? g.index.count : pos.count);
+    for (let k = 0; k < n; k++) {
+      const i = g.index ? g.index.getX(k) : k, t = t0 + Math.floor(k / 3), c = k % 3;
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); P.set([v.x, v.y, v.z], t * 9 + c * 3);
+      if (nor) { v.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); N.set([v.x, v.y, v.z], t * 9 + c * 3); }
+      if (uv) { UV[t * 6 + c * 2] = uv.getX(i); UV[t * 6 + c * 2 + 1] = uv.getY(i); }
+      if (c === 0) { triSrc[t] = srcs.length - 1; triCar[t] = carriers.indexOf(car); }
+    }
+    t0 += n / 3;
+    // the mortar: the surface itself, dark; a glow-only surface (a flame) is all tiles
+    o.material = new THREE.MeshBasicMaterial({ color: GROUT });
+    o.userData.idx = srcs[srcs.length - 1].index;
+    if (srcs[srcs.length - 1].glowOnly || q.get('grout') === 'off') o.visible = false;
+  }
+
+  // Split long triangles (a wall is two of them) so the weighting below sees where each part of them is.
+  {
+    const p = [], nn = [], uu = [], ts = [], tc = [];
+    const split = (v, n, u, src, car) => {                 // v: 9 floats, n: 9, u: 6
+      const e = (i, j) => Math.hypot(v[i * 3] - v[j * 3], v[i * 3 + 1] - v[j * 3 + 1], v[i * 3 + 2] - v[j * 3 + 2]);
+      if (Math.max(e(0, 1), e(1, 2), e(2, 0)) <= SPLIT) { p.push(...v); nn.push(...n); uu.push(...u); ts.push(src); tc.push(car); return; }
+      const m = (A, k, i, j) => Array.from({ length: k }, (_, c) => (A[i * k + c] + A[j * k + c]) / 2);
+      const V = [[0, 1], [1, 2], [2, 0]];
+      const mv = V.map(([i, j]) => m(v, 3, i, j)), mn = V.map(([i, j]) => m(n, 3, i, j)), mu = V.map(([i, j]) => m(u, 2, i, j));
+      const at = (A, k, i) => Array.from({ length: k }, (_, c) => A[i * k + c]);
+      const tri = (a, b, c) => split([...a[0], ...b[0], ...c[0]], [...a[1], ...b[1], ...c[1]], [...a[2], ...b[2], ...c[2]], src, car);
+      const C = [0, 1, 2].map((i) => [at(v, 3, i), at(n, 3, i), at(u, 2, i)]), M = [0, 1, 2].map((i) => [mv[i], mn[i], mu[i]]);
+      tri(C[0], M[0], M[2]); tri(M[0], C[1], M[1]); tri(M[2], M[1], C[2]); tri(M[0], M[1], M[2]);
+    };
+    for (let t = 0; t < triN; t++) split(Array.from(P.subarray(t * 9, t * 9 + 9)), Array.from(N.subarray(t * 9, t * 9 + 9)), Array.from(UV.subarray(t * 6, t * 6 + 6)), triSrc[t], triCar[t]);
+    triN = ts.length; P = Float32Array.from(p); N = Float32Array.from(nn); UV = Float32Array.from(uu); triSrc = Uint32Array.from(ts); triCar = Uint16Array.from(tc);
+  }
+
+  // ---- where the tiles go: as the shot's camera sees each triangle along its whole path
+  const views = (anim ? [0, 1, 2, 3, 4].map((k) => anim.start + k * (anim.end - anim.start) / 4) : [null]).map((f) => {
+    const c = camAt(f), [rw, rh] = meta.res, a = rw / rh;
+    const cm = new THREE.PerspectiveCamera(fovFor(c, a) * 1.15, a * 1.05, 0.01, 200);
+    cm.position.fromArray(c.pos); cm.up.fromArray(c.up); cm.lookAt(...c.target); cm.updateMatrixWorld();
+    return { eye: cm.position.clone(), fr: new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cm.projectionMatrix, cm.matrixWorldInverse)) };
+  });
+  const fac = new Float32Array(triN), cum = new Float64Array(triN);
+  let total = 0;
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), mid = new THREE.Vector3();
+  for (let t = 0; t < triN; t++) {
+    const o = t * 9;
+    ab.set(P[o + 3] - P[o], P[o + 4] - P[o + 1], P[o + 5] - P[o + 2]);
+    ac.set(P[o + 6] - P[o], P[o + 7] - P[o + 1], P[o + 8] - P[o + 2]);
+    const area = 0.5 * ab.cross(ac).length();
+    mid.set((P[o] + P[o + 3] + P[o + 6]) / 3, (P[o + 1] + P[o + 4] + P[o + 7]) / 3, (P[o + 2] + P[o + 5] + P[o + 8]) / 3);
+    let f = 0;
+    for (const w of views) {
+      const d = Math.max(mid.distanceTo(w.eye), 0.05);
+      f = Math.max(f, (w.fr.containsPoint(mid) ? 1 : 0.03) / (d * d));
+    }
+    fac[t] = f; total += area * f; cum[t] = total;
+  }
+
+  // ---- the tiles
+  const rand = rng(7);
+  const n = COUNT;
+  const tp = new Float32Array(n * 3), tn = new Float32Array(n * 3), tw = new Float32Array(n), tt = new Uint32Array(n), tuv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const x = rand() * total; let lo = 0, hi = triN - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < x) lo = m + 1; else hi = m; }
+    const t = lo, o = t * 9, a = t * 6;
+    let u = rand(), w = rand(); if (u + w > 1) { u = 1 - u; w = 1 - w; } const z = 1 - u - w;
+    for (let c = 0; c < 3; c++) {
+      tp[i * 3 + c] = P[o + c] * z + P[o + 3 + c] * u + P[o + 6 + c] * w;
+      tn[i * 3 + c] = N[o + c] * z + N[o + 3 + c] * u + N[o + 6 + c] * w;
+    }
+    const l = Math.hypot(tn[i * 3], tn[i * 3 + 1], tn[i * 3 + 2]) || 1;
+    tn[i * 3] /= l; tn[i * 3 + 1] /= l; tn[i * 3 + 2] /= l;
+    tuv[i * 2] = UV[a] * z + UV[a + 2] * u + UV[a + 4] * w; tuv[i * 2 + 1] = UV[a + 1] * z + UV[a + 3] * u + UV[a + 5] * w;
+    tt[i] = t; tw[i] = Math.sqrt(total / (n * fac[t])) * 1.15;     // its spacing, a little over, so neighbours touch
+  }
+
+  // ---- each tile's light: Cycles' (baked) at that point, and each keyed light's share of it
+  const pixelsOf = new Map(), tx = [0, 0, 0];
+  function texel(tex, u, w, out) {
+    if (!tex || !tex.image) return false;
+    let px = pixelsOf.get(tex);
+    if (!px) {
+      const im = tex.image, iw = im.width, ih = im.height;
+      if (im.data) px = { w: iw, h: ih, d: im.data, float: true };
+      else {
+        const cv = document.createElement('canvas'); cv.width = iw; cv.height = ih;
+        const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+        px = { w: iw, h: ih, d: cx.getImageData(0, 0, iw, ih).data, srgb: tex.colorSpace === THREE.SRGBColorSpace };
+      }
+      pixelsOf.set(tex, px);
+    }
+    u -= Math.floor(u); w -= Math.floor(w);
+    const x = Math.min(px.w - 1, Math.floor(u * px.w));
+    const y = px.float ? Math.min(px.h - 1, Math.floor((1 - w) * px.h)) : Math.min(px.h - 1, Math.floor((tex.flipY ? 1 - w : w) * px.h));
+    const i = (y * px.w + x) * 4, d = px.d;
+    if (px.float) { out[0] = d[i]; out[1] = d[i + 1]; out[2] = d[i + 2]; return true; }
+    for (let c = 0; c < 3; c++) { const b = d[i + c] / 255; out[c] = px.srgb ? toLinear(b) : b; }
+    return true;
+  }
+  const keyed = meta.lights.map((L, k) => ({ L, k })).filter(({ L }) => T[`light.${L.name}.watts`]);
+  const lv = new THREE.Vector3(), ldir = new THREE.Vector3();
+  function lightOf(L, px, py, pz, nx, ny, nz) {            // irradiance/π from one light, unshadowed, as on a matte surface
+    if (L.type === 'sun') { ldir.fromArray(L.dir); return L.watts * Math.max(0, -(nx * ldir.x + ny * ldir.y + nz * ldir.z)) / Math.PI; }
+    lv.set(L.pos[0] - px, L.pos[1] - py, L.pos[2] - pz);
+    const d2 = Math.max(lv.lengthSq(), 1e-4); lv.normalize();
+    const cos = Math.max(0, nx * lv.x + ny * lv.y + nz * lv.z);
+    if (L.type === 'area') { ldir.fromArray(L.dir); return L.watts * cos * Math.max(0, -lv.dot(ldir)) / (Math.PI * Math.PI * d2); }
+    return L.watts * (1 - (L.glow_shade || 0)) * cos / (4 * Math.PI * Math.PI * d2);
+  }
+  const lit = new Float32Array(n * 3), glow = new Float32Array(n * 3), share = keyed.map(() => new Float32Array(n));
+  const albedo = [0, 0, 0], E = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const s = srcs[triSrc[tt[i]]], m = s.material;
+    const px = tp[i * 3], py = tp[i * 3 + 1], pz = tp[i * 3 + 2], nx = tn[i * 3], ny = tn[i * 3 + 1], nz = tn[i * 3 + 2];
+    albedo[0] = m.color ? m.color.r : 0.8; albedo[1] = m.color ? m.color.g : 0.8; albedo[2] = m.color ? m.color.b : 0.8;
+    if (texel(m.map, tuv[i * 2], tuv[i * 2 + 1], tx)) { albedo[0] *= tx[0]; albedo[1] *= tx[1]; albedo[2] *= tx[2]; }
+    const ei = m.emissiveIntensity ?? 1;
+    let e0 = m.emissive ? m.emissive.r * ei : 0, e1 = m.emissive ? m.emissive.g * ei : 0, e2 = m.emissive ? m.emissive.b * ei : 0;
+    if (texel(m.emissiveMap, tuv[i * 2], tuv[i * 2 + 1], tx)) { e0 *= tx[0]; e1 *= tx[1]; e2 *= tx[2]; }
+    glow[i * 3] = e0; glow[i * 3 + 1] = e1; glow[i * 3 + 2] = e2;
+    // the scene's lights at this point, unshadowed: for metals the light itself, for the rest only the shares
+    let all = meta.world.strength;
+    E[0] = meta.world.color[0] * all; E[1] = meta.world.color[1] * all; E[2] = meta.world.color[2] * all;
+    const each = meta.lights.map((L) => lightOf(L, px, py, pz, nx, ny, nz));
+    meta.lights.forEach((L, k) => { all += each[k]; E[0] += each[k] * L.color[0]; E[1] += each[k] * L.color[1]; E[2] += each[k] * L.color[2]; });
+    keyed.forEach(({ k }, j) => { share[j][i] = all > 1e-6 ? each[k] / all : 0; });
+    const metal = (m.metalness || 0) > 0.5;
+    if (metal) { lit[i * 3] = albedo[0] * E[0]; lit[i * 3 + 1] = albedo[1] * E[1]; lit[i * 3 + 2] = albedo[2] * E[2]; }
+    else if (!s.glowOnly && texel(lm[s.part], tuv[i * 2], tuv[i * 2 + 1], tx)) {
+      lit[i * 3] = albedo[0] * tx[0]; lit[i * 3 + 1] = albedo[1] * tx[1]; lit[i * 3 + 2] = albedo[2] * tx[2];
+    }
+  }
+
+  // ---- one instanced mesh per carrier, a child of it: a keyed object carries its tiles
+  const geo = q.get('prim') === 'rounded' ? new RoundedBoxGeometry(1, 1, 1, 2, 0.2) : new THREE.BoxGeometry(1, 1, 1);
+  const byCar = carriers.map(() => []);
+  for (let i = 0; i < n; i++) byCar[triCar[tt[i]]].push(i);
+  const groups = [];
+  const Z = new THREE.Vector3(0, 0, 1), qa = new THREE.Quaternion(), qt = new THREE.Quaternion(), mw = new THREE.Matrix4(), inv = new THREE.Matrix4();
+  const pv = new THREE.Vector3(), sv = new THREE.Vector3(), nv = new THREE.Vector3();
+  carriers.forEach((car, ci) => {
+    const ids = byCar[ci]; if (!ids.length) return;
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial(), ids.length);
+    im.frustumCulled = false;
+    inv.copy(car.matrixWorld).invert();
+    ids.forEach((i, j) => {
+      nv.fromArray(tn, i * 3); qa.setFromUnitVectors(Z, nv); qt.setFromAxisAngle(Z, rand() * Math.PI);
+      const w = tw[i]; pv.fromArray(tp, i * 3).addScaledVector(nv, w * TILE / 2);
+      mw.compose(pv, qa.multiply(qt), sv.set(w, w, w * TILE));
+      im.setMatrixAt(j, mw.premultiply(inv));
+    });
+    im.setColorAt(0, new THREE.Color());
+    car.add(im);
+    const idx = new Float32Array(ids.length * 3);
+    ids.forEach((i, j) => { idx[j * 3] = srcs[triSrc[tt[i]]].index / 255; });
+    groups.push({ im, ids, idx });
+  });
+
+  // ---- a frame: the keyed camera, objects and lights
+  let lastF = null;
+  const disp = [0, 0, 0];
+  function recolour(f) {
+    const k = keyed.map(({ L }) => (track(`light.${L.name}.watts`, f) ?? L.watts) / (L.watts || 1));
+    const key = k.join(',');
+    if (key === lastF) return;
+    lastF = key;
+    for (const g of groups) {
+      const a = g.im.instanceColor.array;
+      g.ids.forEach((i, j) => {
+        let s = 1; for (let m = 0; m < k.length; m++) s += share[m][i] * (k[m] - 1);
+        grade(lit[i * 3] * s + glow[i * 3], lit[i * 3 + 1] * s + glow[i * 3 + 1], lit[i * 3 + 2] * s + glow[i * 3 + 2], disp, 0);
+        a[j * 3] = toLinear(disp[0]); a[j * 3 + 1] = toLinear(disp[1]); a[j * 3 + 2] = toLinear(disp[2]);
+      });
+      g.im.instanceColor.needsUpdate = true;
+      g.colours = a.slice();
+    }
+  }
+  const roots = {}; gltf.scene.traverse((o) => { if (o.userData.tess_root) roots[o.userData.tess_root] = o; });
+  let sky = null;
+  function setFrame(f) {
+    Object.assign(cam, camAt(f)); placeCam(cam);
+    if (controls) controls.target.fromArray(cam.target);
+    for (const [name, o] of Object.entries(roots)) {
+      const p = track(`root.${name}.pos`, f), r = track(`root.${name}.quat`, f), s = track(`root.${name}.scale`, f);
+      if (p) o.position.fromArray(p); if (r) o.quaternion.fromArray(r); if (s) o.scale.fromArray(s);
+    }
+    const wc = track('world.color', f) || meta.world.color, ws = track('world.strength', f) ?? meta.world.strength;
+    grade(wc[0] * ws, wc[1] * ws, wc[2] * ws, disp, 0);
+    sky = new THREE.Color().setRGB(disp[0], disp[1], disp[2], THREE.SRGBColorSpace); scene.background = sky;
+    recolour(f);
+  }
+  const draw = () => renderer.render(scene, camera);
+
+  // ---- measurement, as tess measures its other renders (display values; an index pass)
+  function measure() {
+    const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    draw();
+    const img = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    const ids = new THREE.WebGLRenderTarget(w, h);
+    for (const g of groups) { g.im.instanceColor.array.set(g.idx); g.im.instanceColor.needsUpdate = true; }
+    const keep = new Map();
+    for (const o of meshes) { keep.set(o, o.material); o.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(o.userData.idx / 255, 0, 0) }); }
+    scene.background = new THREE.Color(0, 0, 0);
+    renderer.setRenderTarget(ids); renderer.render(scene, camera); renderer.setRenderTarget(null);
+    const id = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(ids, 0, 0, w, h, id); ids.dispose();
+    for (const [o, m] of keep) { o.material.dispose(); o.material = m; }
+    for (const g of groups) { g.im.instanceColor.array.set(g.colours); g.im.instanceColor.needsUpdate = true; }
+    scene.background = sky; draw();
+    const nPx = w * h, Y = new Float32Array(nPx), cnt = new Float64Array(256), lum = new Float64Array(256);
+    const box = Array.from({ length: 256 }, () => [w, h, -1, -1]);
+    let clip = 0, crush = 0;
+    for (let i = 0; i < nPx; i++) {
+      const r = img[i * 4] / 255, g = img[i * 4 + 1] / 255, b = img[i * 4 + 2] / 255, y = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      Y[i] = y; if (Math.max(r, g, b) >= 0.99) clip++; if (y <= 0.015) crush++;
+      const k = id[i * 4]; cnt[k]++; lum[k] += y;
+      const x = i % w, yy = h - 1 - Math.floor(i / w), B = box[k];
+      if (x < B[0]) B[0] = x; if (yy < B[1]) B[1] = yy; if (x > B[2]) B[2] = x; if (yy > B[3]) B[3] = yy;
+    }
+    const s = Y.sort(), pct = (p) => s[Math.round((p / 100) * (nPx - 1))];
+    const r3 = (x) => Math.round(x * 1000) / 1000, r2 = (x) => Math.round(x * 100) / 100;
+    const obj = {};
+    for (const [name, o] of Object.entries(meta.objects)) {
+      const k = o.index, row = { cov: r2((cnt[k] / nPx) * 100) };
+      if (cnt[k]) { const B = box[k]; row.box = [r2(B[0] / w), r2(B[1] / h), r2((B[2] + 1) / w), r2((B[3] + 1) / h)]; row.luma = r3(lum[k] / cnt[k]); }
+      obj[name] = row;
+    }
+    return { res: [w, h], exp: { p5: r3(pct(5)), p50: r3(pct(50)), p95: r3(pct(95)), clip: r2((clip / nPx) * 100), crush: Math.round((crush / nPx) * 1000) / 10 },
+             obj, bg: Math.round((cnt[0] / nPx) * 1000) / 10, tiles: n };
+  }
+
+  var controls = null;
+  setFrame(q.has('frame') ? +q.get('frame') : null);       // null: the scene as exported (its still frame)
+  window.tessFrame = (f) => { setFrame(f); draw(); };
+  window.tessMeasure = measure;
+  window.tessAnim = anim ? { start: anim.start, end: anim.end, fps: anim.fps } : null;
+  document.querySelector('#what').textContent = `${sceneBase.split('/').pop()} · ${n.toLocaleString()} tiles in Cycles' light`;
+  draw();
+  if (still) { window.tessReady = true; return; }
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.fromArray(cam.target); controls.update();
+  let playing = null;
+  if (anim) {
+    const b = document.createElement('button'); b.textContent = '▶ play';
+    b.onclick = () => { playing = playing ? null : performance.now(); b.textContent = playing ? '■ stop' : '▶ play'; b.className = playing ? 'on' : ''; };
+    document.querySelector('#btns').appendChild(b);
+  }
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; placeCam(cam); });
+  renderer.setAnimationLoop(() => {
+    if (playing) setFrame(anim.start + Math.floor(((performance.now() - playing) / 1000 * anim.fps) % (anim.end - anim.start + 1)));
+    controls.update(); draw();
+  });
+  window.tessReady = true;
+}
+  </script>
+</body>
+</html>

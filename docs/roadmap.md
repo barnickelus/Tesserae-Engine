@@ -29,6 +29,9 @@
       tessera coloured by its surface (albedo, or albedo × Cycles' baked light
       through Blender's look), density following the scene's camera, flat
       tiles laid on their surface — a whole lit scene as a mosaic, from any angle
+- [x] `examples/tess-mosaic.html` — the same as a film: tiles ride keyed objects,
+      the camera follows the keys, a keyed light's flicker reaches each tile by its
+      share; `tess film SCENE --engine mosaic` renders and measures it
 - [ ] **Validate reconstruction by perception, not instance count:**
   - [ ] Does the silhouette hold?
   - [ ] Do curved surfaces read correctly?
