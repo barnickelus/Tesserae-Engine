@@ -21,6 +21,8 @@
     Colour: what Cycles' light makes of that surface there: albedo times the baked light map, put through
     Blender's own look (the export's colour table); metals, which bake no diffuse light, are lit from the
     scene's lights. A keyed light (a candle's flicker) changes each tile by its own share of that light.
+    Highlights, which the diffuse light maps leave out (a varnished desk's streak of candle): GGX from each light
+    at each tile, base layer and clearcoat, widened by the light's size, following the camera; unshadowed (&spec=off).
     The mortar is the scene's own surfaces, dark.
   -->
   <style>
@@ -272,11 +274,13 @@ async function main() {
     if (L.type === 'sun') { ldir.fromArray(L.dir); return L.watts * Math.max(0, -(nx * ldir.x + ny * ldir.y + nz * ldir.z)) / Math.PI; }
     lv.set(L.pos[0] - px, L.pos[1] - py, L.pos[2] - pz);
     const d2 = Math.max(lv.lengthSq(), 1e-4); lv.normalize();
+    lightOf.d2 = d2;
     const cos = Math.max(0, nx * lv.x + ny * lv.y + nz * lv.z);
     if (L.type === 'area') { ldir.fromArray(L.dir); return L.watts * cos * Math.max(0, -lv.dot(ldir)) / (Math.PI * Math.PI * d2); }
     return L.watts * (1 - (L.glow_shade || 0)) * cos / (4 * Math.PI * Math.PI * d2);
   }
   const lit = new Float32Array(n * 3), glow = new Float32Array(n * 3), share = keyed.map(() => new Float32Array(n));
+  const f0 = new Float32Array(n * 3), rough = new Float32Array(n), coat = new Float32Array(n), coatRough = new Float32Array(n);
   const albedo = [0, 0, 0], E = [0, 0, 0];
   for (let i = 0; i < n; i++) {
     const s = srcs[triSrc[tt[i]]], m = s.material;
@@ -294,6 +298,9 @@ async function main() {
     meta.lights.forEach((L, k) => { all += each[k]; E[0] += each[k] * L.color[0]; E[1] += each[k] * L.color[1]; E[2] += each[k] * L.color[2]; });
     keyed.forEach(({ k }, j) => { share[j][i] = all > 1e-6 ? each[k] / all : 0; });
     const metal = (m.metalness || 0) > 0.5;
+    if (metal) { f0[i * 3] = albedo[0]; f0[i * 3 + 1] = albedo[1]; f0[i * 3 + 2] = albedo[2]; }
+    else f0[i * 3] = f0[i * 3 + 1] = f0[i * 3 + 2] = s.glowOnly ? 0 : 0.04;
+    rough[i] = Math.max(0.04, m.roughness ?? 0.5); coat[i] = m.clearcoat || 0; coatRough[i] = Math.max(0.03, m.clearcoatRoughness ?? 0.05);
     if (metal) { lit[i * 3] = albedo[0] * E[0]; lit[i * 3 + 1] = albedo[1] * E[1]; lit[i * 3 + 2] = albedo[2] * E[2]; }
     else if (!s.glowOnly && texel(lm[s.part], tuv[i * 2], tuv[i * 2 + 1], tx)) {
       lit[i * 3] = albedo[0] * tx[0]; lit[i * 3 + 1] = albedo[1] * tx[1]; lit[i * 3 + 2] = albedo[2] * tx[2];
@@ -322,22 +329,48 @@ async function main() {
     car.add(im);
     const idx = new Float32Array(ids.length * 3);
     ids.forEach((i, j) => { idx[j * 3] = srcs[triSrc[tt[i]]].index / 255; });
-    groups.push({ im, ids, idx });
+    groups.push({ im, ids, idx, car, inv0: inv.clone() });
   });
 
   // ---- a frame: the keyed camera, objects and lights
-  let lastF = null;
-  const disp = [0, 0, 0];
+  // Highlights: what the diffuse light maps leave out (a varnished desk's streak of candle, a page's sheen).
+  // GGX from each light at each tile, for the base layer and a clearcoat, the light's size widening the lobe;
+  // it follows the camera, so it is worked out every frame. Unshadowed.
+  function ggx(nh, a) { const a2 = a * a, d = nh * nh * (a2 - 1) + 1; return a2 / (Math.PI * d * d); }
+  function vis(nl, nv, a) { const k = a / 2; return 1 / ((nl * (1 - k) + k) * (nv * (1 - k) + k)) / 4; }
+  const SPEC = q.get('spec') !== 'off';
+  const hv = new THREE.Vector3(), wv = new THREE.Vector3(), pw = new THREE.Vector3(), nw = new THREE.Vector3(), delta = new THREE.Matrix4(), dn = new THREE.Matrix3();
+  function highlight(i, g, eye, kw, out) {
+    pw.fromArray(tp, i * 3).applyMatrix4(delta); nw.fromArray(tn, i * 3).applyMatrix3(dn).normalize();
+    wv.copy(eye).sub(pw).normalize();
+    const nv = nw.dot(wv); out[0] = out[1] = out[2] = 0;
+    if (nv <= 0) return;
+    meta.lights.forEach((L, k) => {
+      if (L.type === 'sun') return;
+      const e = lightOf(L, pw.x, pw.y, pw.z, nw.x, nw.y, nw.z) * Math.PI * kw[k];   // irradiance at the tile
+      if (e <= 0) return;
+      lv.set(L.pos[0] - pw.x, L.pos[1] - pw.y, L.pos[2] - pw.z).normalize();
+      const nl = Math.max(1e-4, nw.dot(lv)), size = L.type === 'area' ? Math.max(...L.size) / 2 : (L.soft || 0);
+      hv.copy(lv).add(wv).normalize(); const nh = Math.max(0, nw.dot(hv)), vh = Math.max(0, wv.dot(hv));
+      const fr = Math.pow(1 - vh, 5), widen = size / (2 * Math.sqrt(lightOf.d2));
+      const a = Math.min(1, rough[i] * rough[i] + widen), b = Math.min(1, coatRough[i] * coatRough[i] + widen);
+      const base = ggx(nh, a) * vis(nl, nv, a) * e, top = coat[i] * ggx(nh, b) * vis(nl, nv, b) * e * (0.04 + 0.96 * fr);
+      for (let c = 0; c < 3; c++) out[c] += (base * (f0[i * 3 + c] + (1 - f0[i * 3 + c]) * fr) + top) * L.color[c];
+    });
+  }
+  const disp = [0, 0, 0], sp = [0, 0, 0];
   function recolour(f) {
     const k = keyed.map(({ L }) => (track(`light.${L.name}.watts`, f) ?? L.watts) / (L.watts || 1));
-    const key = k.join(',');
-    if (key === lastF) return;
-    lastF = key;
+    const kw = meta.lights.map((L) => { const j = keyed.findIndex((x) => x.L === L); return j < 0 ? 1 : k[j]; });
+    const eye = camera.position;
+    gltf.scene.updateMatrixWorld(true);
     for (const g of groups) {
       const a = g.im.instanceColor.array;
+      delta.multiplyMatrices(g.car.matrixWorld, g.inv0); dn.getNormalMatrix(delta);
       g.ids.forEach((i, j) => {
         let s = 1; for (let m = 0; m < k.length; m++) s += share[m][i] * (k[m] - 1);
-        grade(lit[i * 3] * s + glow[i * 3], lit[i * 3 + 1] * s + glow[i * 3 + 1], lit[i * 3 + 2] * s + glow[i * 3 + 2], disp, 0);
+        if (SPEC) highlight(i, g, eye, kw, sp); else sp[0] = sp[1] = sp[2] = 0;
+        grade(lit[i * 3] * s + glow[i * 3] + sp[0], lit[i * 3 + 1] * s + glow[i * 3 + 1] + sp[1], lit[i * 3 + 2] * s + glow[i * 3 + 2] + sp[2], disp, 0);
         a[j * 3] = toLinear(disp[0]); a[j * 3 + 1] = toLinear(disp[1]); a[j * 3 + 2] = toLinear(disp[2]);
       });
       g.im.instanceColor.needsUpdate = true;

@@ -304,7 +304,12 @@ camera sees them along its whole path. Each tile rides with its object, so
 keyed objects carry their tiles. The camera follows the keys. A keyed light
 changes each tile by that light's share of the light there (worked out
 unshadowed), so the candle's flicker comes through in the tiles while they keep
-Cycles' baked shadows. The mortar between tiles is the scene's own surfaces,
+Cycles' baked shadows. The light maps hold diffuse light only. Each tile adds
+its highlights from each light (GGX for the base layer and the clearcoat,
+following the camera), or the varnished desk would lose the candle's streak.
+On frame 49 of shot A, the desk's mean brightness went from .034 to .104
+(Cycles: .14), and the frame's median from .017 to .030 (Cycles: .036). Most of
+what's left is the dark mortar, about 15% of each surface. The mortar between tiles is the scene's own surfaces,
 dark. Tiles are seeded, so every frame and every load shows the same mosaic.
 It measures like the other engines (exposure, and each object's coverage and
 brightness), and has no lens blur. Shot A's moving version, 150k tiles at
