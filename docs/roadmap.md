@@ -1198,6 +1198,11 @@
       key, its hue in relation to the picture's and limited to the earths
       (`toneGround`). It is eased as the picture changes. The block-in is mixed
       to read right over it (`overGround`). `&show=ground` maps where it shows.
+- [x] **The wayfarer** (`lib/wayfarer.js`): a fuller figure (lathe coat in
+      swinging panels, face, hat with a feather, bedroll, boots, caged
+      lantern); planted feet by two-bone IK, on slopes too; cloth on springs;
+      a head that looks at the animals; a lantern held up at night; a brush per
+      material; six coats.
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog

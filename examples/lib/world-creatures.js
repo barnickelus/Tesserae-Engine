@@ -12,6 +12,7 @@
  *
  *   const life = createCreatures(THREE, { scene, brush, partOf, height, blocked, lake, lakeR, worldR, rand, call });
  *   life.update(dt, { me, time: 'dusk', weather: 'clear', camera });
+ *   life.near(x, z, r)   // the nearest animal on the ground within r: { x, y, z, kind }, or null
  *
  * `call(kind, { x, z })` is how a creature makes a sound (world-audio's call()).
  */
@@ -368,5 +369,20 @@ export function createCreatures(THREE, { scene, brush, partOf, height, blocked, 
       fgeo.attributes.position.needsUpdate = true;
     }
   }
-  return { update, groups, fireflies };
+  // the nearest animal to (x, z) within r that's in sight (for a glance): its world position, or null
+  const at = new THREE.Vector3();
+  function near(x, z, r = 14) {
+    let best = null, bd = r;
+    for (const [k, list] of Object.entries(groups)) {
+      if (k === 'birds' || k === 'bats' || k === 'crows') continue;               // too high and quick to follow
+      for (const a of list) {
+        if (!a.root.visible) continue;
+        a.root.getWorldPosition(at);
+        const d = Math.hypot(at.x - x, at.z - z);
+        if (d < bd) { bd = d; best = { x: at.x, y: at.y + (k === 'deer' ? 1.1 : 0.2), z: at.z, kind: k }; }
+      }
+    }
+    return best;
+  }
+  return { update, groups, fireflies, near };
 }

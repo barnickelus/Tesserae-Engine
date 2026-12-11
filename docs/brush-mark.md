@@ -370,9 +370,9 @@ bigger, so coverage stays.
 - **The world.** A seeded valley: meadow, a lake, woods of broadleaf and fir,
   boulders, a path up to a ruined tower, mountains all round, and a sky dome that
   travels with the eye.
-- **The wayfarer.** A playable figure of rigid parts on a small rig: coat, scarf,
-  hat, satchel, and a lantern whose light the marks read like any other. It has
-  a walk and run cycle, a jump, and a pendulum lantern.
+- **The wayfarer** (`lib/wayfarer.js`). A playable figure of rigid parts on a
+  small rig, with a lantern whose light the marks read like any other. See
+  *The wayfarer* below.
 - **Distance bands.** Every carrier has detail levels by distance from the
   wayfarer: fine and many close to, broad further off, a few big strokes for the
   mountains. When a carrier changes band it is painted again, cross-fading.
@@ -381,6 +381,46 @@ bigger, so coverage stays.
 
 The edge test compares distances along each pixel's ray, not view depth, so a
 sky dome round the eye stays whole.
+
+## The wayfarer
+
+`lib/wayfarer.js` builds the figure and moves it:
+
+```js
+const w = createWayfarer(THREE, { brush, partOf, height, coat: 'teal' });
+w.pose(dt, me, { lookAt, night, wind });   // me: { x, y, z, yaw, speed, phase, air }
+w.setCoat('rust');
+```
+
+- **The figure.** A coat shaped on a lathe and belted, with lapels; its skirt
+  in four panels open at the front, lined. Sleeves with turned-back cuffs, hands
+  with a thumb. A scarf with two ends. A face with jaw, nose, ears, eyes and
+  brows, and hair under a wide hat whose brim turns up, with a dented crown, a
+  band and a feather. Satchel, bedroll, boots with soles and heels, and a
+  lantern with a cage.
+- **The walk.** The feet are planted. Each leg is a two-bone chain solved to a
+  foot target on the ground. In the stance the foot is carried back at the
+  body's speed, and the heel rolls up off the toe. In the swing it lifts
+  forward. The hips go as high as the legs can reach to both feet, so the rise
+  and fall of the walk comes of the stride, and on a slope the hips drop for
+  the lower foot. The phase is two steps per stride length (`cycle(speed)`),
+  so nothing slides.
+- **The body.** The arms swing against the legs; the lantern arm swings less.
+  The body leans into a run and banks into a turn, the hips and shoulders
+  twist against each other, and the chest breathes. A jump tucks the legs and
+  lifts the arms; a landing gives at the knees.
+- **The cloth.** The coat panels, the scarf ends and the lantern are on
+  springs. The panels follow the thighs and trail with the speed and the wind,
+  and flare in a jump. The scarf ends stream behind.
+- **The head.** It turns to look at an animal within about 14 m
+  (`life.near`), or looks idly about.
+- **At night.** Standing still, the wayfarer holds the lantern up.
+- **The brushes.** Cloth is painted in long strokes that follow the drape.
+  Skin has small, soft, blended marks. Leather and metal are thick with impasto
+  for the glints.
+- **Coats.** Teal, rust, ochre, plum, moss or slate, each with a scarf in a
+  colour that answers it (the HUD, or `&coat=`). The marks read the picture,
+  so a new colour needs no new placement.
 
 ## Rendering headless
 
