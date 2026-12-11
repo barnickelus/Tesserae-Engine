@@ -585,13 +585,13 @@ pose(0); setView(view);
 updateLOD(0, true);
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
+  const raw = Math.max(1e-3, (now - last) / 1000), dt = Math.min(0.05, raw); last = now;
+  fps += (1 / raw - fps) * 0.1;                                           // real frames, not the capped step
   step(dt, input());
   updateLOD(6);
   brush.tick(dt);
   brush.render(show);
-  hud(); adapt(dt);
+  hud(); adapt(raw);
   requestAnimationFrame(frame);
 }
 if (!still) requestAnimationFrame(frame);
