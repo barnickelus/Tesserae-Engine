@@ -20,7 +20,14 @@
     The air, a gas, is a stipple of its particles in front of it all: molecules (blue), water
     droplets (white, bright toward the sun), dust (warm), as many as the air along each line of sight holds.
 
+    Time of day (dawn, day, dusk, night) and weather (clear, cloudy, rain, fog, snow) come from
+    lib/world-weather.js: sun or moon, sky, light, haze, the air's visibility, rain or snow falling as
+    particles after the marks, the ground wet or lying under snow, stars, lightning. Sound and a lo-fi
+    soundtrack are synthesised by lib/world-audio.js. lib/world-creatures.js adds the animals: a flock of
+    birds, crows at the tower, bats, deer, rabbits, ducks on the lake, butterflies, fireflies.
+
       keys:   WASD / arrows walk · Shift run · Space jump · drag to look · wheel to zoom · V first / third person
+              T time of day · Y weather · M music on/off · N sound on/off
               (first person: click to look with the mouse, Esc to let go)
       touch:  left half walks, right half looks; the eye button switches the view
 
@@ -29,6 +36,8 @@
       &budget=1         marks × (0.4 suits a laptop without a graphics card; phones and tablets start at 0.6)
       &view=first       first person (default: third)
       &res=auto         the canvas's resolution follows the frame rate (auto), or a fixed pixel ratio
+      &time=dusk        dawn | day | dusk | night
+      &weather=clear    clear | cloudy | rain | fog | snow
       &air=0            no air; &visibility=220 (metres to 1/e), &humidity=0.5, &dust=0.25 (against the molecules)
       &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
   -->
@@ -44,6 +53,7 @@
       border-radius: 6px; padding: 2px 6px; margin: 6px 4px 0 0; }
     #hud button { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16);
       border-radius: 6px; padding: 4px 10px; margin: 6px 4px 0 0; }
+    #hud button[aria-pressed="true"] { background: rgba(233,197,143,.22); border-color: rgba(233,197,143,.5); }
     #help { opacity: .75; margin-top: 4px; }
     @media (pointer: coarse) { #help { display: none; } #hud button { padding: 8px 14px; } }
     body.still #hud { display: none; }
@@ -61,13 +71,17 @@
   <div id="hud">
     <b>brushwork · world</b> <span id="count">—</span>
     <div><select id="style"></select><select id="show"></select></div>
-    <div><button id="view">first person</button></div>
-    <div id="help">WASD walk · Shift run · Space jump · drag to look · V view</div>
+    <div><select id="time" title="time of day (T)"></select><select id="weather" title="weather (Y)"></select></div>
+    <div><button id="view">first person</button><button id="music" aria-pressed="false">music off</button><button id="sound" aria-pressed="false">sound off</button></div>
+    <div id="help">WASD walk · Shift run · Space jump · drag to look · V view · T time · Y weather · M music · N sound</div>
   </div>
   <script type="module">
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBrushwork, STYLES, SHOW, mulberry32 } from './lib/brush-kit.js';
+import { createWeather, weatherMaterial, TIME_NAMES, WEATHER_NAMES } from './lib/world-weather.js';
+import { createCreatures } from './lib/world-creatures.js';
+import { createAudio } from './lib/world-audio.js';
 
 const q = new URLSearchParams(location.search);
 const still = q.has('still');
@@ -140,41 +154,8 @@ const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.7, 0.42),
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
 Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 220 });
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.4, 0.5, 0.75), new THREE.Color().setRGB(0.16, 0.11, 0.06), 0.7));
-
-// the sky: a dome that travels with the eye, gradient, sun, clouds
-const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: true, fog: false,
-  uniforms: { uSun: { value: SUN } },
-  vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    uniform vec3 uSun; varying vec3 vDir;
-    float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-    float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * n(p); p *= 2.03; a *= 0.5; } return s; }
-    void main() {
-      vec3 d = normalize(vDir); float y = max(d.y, -0.2);
-      vec3 zen = vec3(0.09, 0.2, 0.52), hor = vec3(1.0, 0.6, 0.32);
-      vec3 c = mix(hor, zen, pow(smoothstep(-0.02, 0.75, y), 0.6));
-      float s = max(dot(d, uSun), 0.0);
-      c += vec3(1.0, 0.6, 0.3) * (pow(s, 6.0) * 0.6 + pow(s, 60.0) * 1.5) + vec3(4.0, 3.2, 2.2) * smoothstep(0.9993, 0.9997, s);
-      vec2 p = d.xz / (d.y + 0.12) * 1.6;
-      float cl = smoothstep(0.5, 0.78, fbm(p + vec2(3.0, 1.0))) * smoothstep(0.02, 0.2, d.y);
-      vec3 cc = mix(vec3(0.55, 0.42, 0.45), vec3(1.0, 0.78, 0.55), pow(s, 3.0));
-      c = mix(c, cc, cl * 0.85);
-      gl_FragColor = vec4(c, 1.0);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
-});
-const sky = new THREE.Mesh(new THREE.SphereGeometry(480, 48, 24), skyMat);
-scene.add(sky);
-{
-  const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat));
-  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene, 0.02).texture;
-  scene.environmentIntensity = 0.5;
-}
+const hemi = new THREE.HemisphereLight(new THREE.Color().setRGB(0.4, 0.5, 0.75), new THREE.Color().setRGB(0.16, 0.11, 0.06), 0.7);
+scene.add(hemi);
 
 // ---- the brushwork, and what it paints --------------------------------------
 let style = STYLES[q.get('style')] || STYLES.oil;
@@ -182,6 +163,11 @@ const AIR = q.get('air') === '0' ? null : {                          // the air:
   visibility: +(q.get('visibility') || 220), humidity: +(q.get('humidity') || 0.5), dust: +(q.get('dust') || 0.25), sun: SUN.toArray(),
 };
 const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015), air: AIR });
+// the time of day and the weather: sun or moon, sky, haze, light, rain or snow (lib/world-weather.js)
+const TIME = TIME_NAMES.includes(q.get('time')) ? q.get('time') : 'dusk', WEATHER = WEATHER_NAMES.includes(q.get('weather')) ? q.get('weather') : 'clear';
+const wx = createWeather(THREE, { renderer, scene, camera, brush, sun, hemi, sunDir: SUN, time: TIME, weather: WEATHER, rand: mulberry32(31) });
+const sky = new THREE.Mesh(new THREE.SphereGeometry(480, 48, 24), wx.skyMat);    // a dome that travels with the eye
+scene.add(sky);
 const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
 
 // materials' own brushes
@@ -262,6 +248,7 @@ for (let cx = -9; cx < 9; cx++) for (let cz = -9; cz < 9; cz++) {
 }
 
 // mountains round the valley
+const mountainMat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.22, 0.2, 0.22), roughness: 1, side: THREE.DoubleSide });
 {
   const g = new THREE.CylinderGeometry(300, 380, 1, 160, 8, true);
   const P = g.getAttribute('position');
@@ -272,7 +259,7 @@ for (let cx = -9; cx < 9; cx++) for (let cz = -9; cz < 9; cz++) {
     P.setXYZ(i, Math.cos(a) * r, -10 + t * ridge, Math.sin(a) * r);
   }
   g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.22, 0.2, 0.22), roughness: 1, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(g, mountainMat);
   scene.add(m);
   painted(m, g, [{ dist: Infinity, opts: { scale: 250, last: 1, brush: STONE, flow: 'fall', turn: 0.5 } }], 'mountains', inward(g));
 }
@@ -419,8 +406,40 @@ const pivot = (name, parent, pos) => { const g = new THREE.Group(); g.position.s
   part('base', new THREE.CylinderGeometry(0.065, 0.06, 0.03, 8), mat.brass, lan, [0, -0.28, 0], { scale: 1 });
   const glow = new THREE.PointLight(new THREE.Color().setRGB(1, 0.6, 0.28), 4, 14, 2);
   glow.position.set(0, -0.2, 0); lan.add(glow);
+  wx.lantern = glow;
 }
 scene.add(wayfarer);
+for (const m of [terrainMat, barkMat, leafMat, stoneMat, mountainMat]) weatherMaterial(m, wx.materialUniforms);   // snow lies, the ground is wet
+wx.set({}, true);
+
+// ---- sound and music (lib/world-audio.js), and the animals (lib/world-creatures.js) -----------------
+const audio = createAudio();
+audio.setScene({ time: wx.time, weather: wx.weather });
+wx.onFlash = (delay) => audio.thunder(delay);
+const life = createCreatures(THREE, { scene, brush, partOf, height, blocked, lake: LAKE, lakeR: LAKE_R, worldR: WORLD_R, rand: mulberry32(77), call: (k, p) => audio.call(k, p) });
+function setScene(s, instant = false) {
+  wx.set(s, instant); audio.setScene({ time: wx.time, weather: wx.weather });
+  const t = document.getElementById('time'), w = document.getElementById('weather');
+  if (t) t.value = wx.time; if (w) w.value = wx.weather;
+}
+function surface(x, z) {                                 // what's underfoot
+  const dl = Math.hypot(x - LAKE[0], z - LAKE[1]);
+  if (dl < LAKE_R + 2 && height(x, z) < -0.15) return 'water';
+  if (wx.look.snowCover > 0.5) return 'snow';
+  if (pathDist(x, z) < 1.6) return 'path';
+  return dl < LAKE_R + 4 ? 'sand' : 'grass';
+}
+function hear(dt, before) {
+  const steps = !me.air && me.speed > 0.4 && Math.floor(me.phase / Math.PI) !== Math.floor(before.phase / Math.PI);
+  const dl = Math.hypot(camera.position.x - LAKE[0], camera.position.z - LAKE[1]), k = LAKE_R / Math.max(dl, 1e-3);
+  audio.update(dt, {
+    listener: { x: camera.position.x, z: camera.position.z, yaw: cam.yaw },
+    step: steps ? surface(me.x, me.z) : null, speed: me.speed, surface: surface(me.x, me.z),
+    jumped: !before.air && me.air, landed: before.air && !me.air,
+    lake: Math.max(0, dl - LAKE_R), lakeX: LAKE[0] + (camera.position.x - LAKE[0]) * k, lakeZ: LAKE[1] + (camera.position.z - LAKE[1]) * k,
+    wind: 0.4,
+  });
+}
 
 // ---- the wayfarer's state, the walk, the camera ---------------------------------
 const me = { x: 0, z: 2, y: height(0, 2), vy: 0, yaw: Math.PI, speed: 0, phase: 0, air: false, swing: 0 };
@@ -525,7 +544,12 @@ function step(dt, input) {
 const keys = {};
 addEventListener('keydown', (e) => {
   keys[e.code] = true; if (e.code === 'Space') e.preventDefault();
-  if (e.code === 'KeyV' && !e.repeat) setView(view === 'first' ? 'third' : 'first');
+  if (e.repeat) return;
+  if (e.code === 'KeyV') setView(view === 'first' ? 'third' : 'first');
+  if (e.code === 'KeyT') setScene({ time: TIME_NAMES[(TIME_NAMES.indexOf(wx.time) + 1) % TIME_NAMES.length] });
+  if (e.code === 'KeyY') setScene({ weather: WEATHER_NAMES[(WEATHER_NAMES.indexOf(wx.weather) + 1) % WEATHER_NAMES.length] });
+  if (e.code === 'KeyM') toggle('music');
+  if (e.code === 'KeyN') toggle('sound');
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 const touch = { move: [0, 0], look: null, stick: null };
@@ -568,6 +592,19 @@ for (const k of ['picture', ...SHOW]) $('show').add(new Option(k, k, false, k ==
 $('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); };
 $('show').onchange = (e) => { show = e.target.value; };
 $('view').onclick = () => setView(view === 'first' ? 'third' : 'first');
+for (const k of TIME_NAMES) $('time').add(new Option(k, k, false, k === wx.time));
+for (const k of WEATHER_NAMES) $('weather').add(new Option(k, k, false, k === wx.weather));
+$('time').onchange = (e) => setScene({ time: e.target.value });
+$('weather').onchange = (e) => setScene({ weather: e.target.value });
+// sound starts only from a click or a key (the browser's rule)
+function toggle(which) {
+  const on = !audio.on[which];
+  const ok = which === 'music' ? audio.setMusic(on) : audio.setSound(on);
+  if (!ok) { $(which).textContent = 'no audio'; return; }
+  $(which).textContent = `${which} ${on ? 'on' : 'off'}`; $(which).setAttribute('aria-pressed', on);
+}
+$('music').onclick = () => toggle('music');
+$('sound').onclick = () => toggle('sound');
 let fps = 0;
 function hud() { $('count').textContent = `${brush.stats.total.toLocaleString()} marks · ${fps.toFixed(0)} fps · ×${ratio.toFixed(2)}`; }
 // the canvas's resolution follows the frame rate: down when it can't keep 30, up when it has room
@@ -584,12 +621,17 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 
 // ---- go ------------------------------------------------------------------------
 pose(0); setView(view);
+life.update(1e-3, { me, time: wx.time, weather: wx.weather, camera });
 updateLOD(0, true);
 let last = performance.now();
 function frame(now) {
   const raw = Math.max(1e-3, (now - last) / 1000), dt = Math.min(0.05, raw); last = now;
   fps += (1 / raw - fps) * 0.1;                                           // real frames, not the capped step
+  const before = { phase: me.phase, air: me.air };
   step(dt, input());
+  life.update(dt, { me, time: wx.time, weather: wx.weather, camera, pixelRatio: renderer.getPixelRatio() });
+  wx.update(dt);
+  hear(dt, before);
   updateLOD(6);
   brush.tick(dt);
   brush.render(show);
@@ -616,12 +658,15 @@ window.brushAt = (t, sh = show) => {
     cam.yaw = Math.PI + (view === 'first' ? 0 : 0.35); cam.look = -0.08; cam.focus = 6; leg = 1; simT = 0;
     pose(0); place(); updateLOD(0, true); brush.tick(10);
   }
-  while (simT + dt <= t + 1e-9) { autopilot(dt); updateLOD(1e9); brush.tick(dt); simT += dt; }
-  place();
+  while (simT + dt <= t + 1e-9) {
+    autopilot(dt); life.update(dt, { me, time: wx.time, weather: wx.weather, camera, pixelRatio: renderer.getPixelRatio() }); wx.update(dt);
+    updateLOD(1e9); brush.tick(dt); simT += dt;
+  }
+  place(); wx.update(0);
   brush.render(sh);
   return brush.stats;
 };
-window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height, setView };
+window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height, setView, setScene, wx, life, audio };
 window.brushReady = true;
 if (still) window.brushAt(+(q.get('t') || 0));
   </script>

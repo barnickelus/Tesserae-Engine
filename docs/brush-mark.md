@@ -193,6 +193,60 @@ start at budget 0.6.
 `&show=air` paints the particles by kind: blue molecules, white droplets,
 gold dust.
 
+### Time of day, weather, sound and animals
+
+The valley has four times of day and five weathers. Change them from the HUD's
+two menus, with **T** and **Y**, or with `&time=` and `&weather=` in the URL.
+`lib/world-weather.js` holds the presets and eases from one to the next over a
+couple of seconds.
+
+| | What changes |
+|---|---|
+| dawn · day · dusk · night | Where the sun is (the moon at night) and its colour; the sky's zenith, horizon and clouds; the haze; the exposure; how bright the lantern is |
+| clear · cloudy · rain · fog · snow | Cloud cover and how much sun gets through; the air's visibility and humidity (so the air stipple thickens); fog; rain or snow falling; the ground wet, or lying under snow |
+
+How each is painted:
+
+- **The picture changes, and the marks follow.** Marks take their colour from
+  the picture, so a new sky, light or ground shows up in the paint by itself.
+- **Wet and snowy ground** come from a small patch to the standard materials
+  (`weatherMaterial`). Wet ground is darker and glossier. Snow lies on surfaces
+  that face up, in patches, and the marks paint it.
+- **What falls is drawn after the marks**, as particles, like the air. Rain is
+  thin slanting streaks and snow is soft swaying flakes, each at three depths.
+  A layer is hidden behind anything nearer than its depth, and the particles
+  turn with the world as you look about.
+- **Stars** are particles of the same kind. They show only where the sky is
+  clear and dark, so clouds and the moon's glow hide them.
+- **Rain brings lightning**, and thunder follows a few seconds later.
+
+**Sound and music** (`lib/world-audio.js`) are all made in the browser with
+Web Audio: no sound files. **M** or the HUD button turns the music on and off,
+and **N** does the same for the sound.
+
+- **Music:** a slow lo-fi loop of pads, electric piano, bass and brushed drums.
+  Its key, tempo and brightness follow the time of day. Night has no drums,
+  and rain mellows it.
+- **Sounds:**
+  - footsteps by what's underfoot: grass, path, sand, shallows or snow;
+  - the jump and the landing;
+  - wind in gusts, rain, and water lapping near the lake;
+  - birdsong by day, and owls, crickets and frogs by night;
+  - the animals' own calls, panned to where they are.
+
+**Animals** (`lib/world-creatures.js`) are built of rigid parts, like the
+wayfarer, and each part carries its own marks.
+
+- **Birds:** a flock wheeling over the meadow by day.
+- **Crows:** two, circling the tower and calling.
+- **Bats:** about the wayfarer from dusk.
+- **Deer:** a herd in a glade off the path. They graze, look up at you as you
+  come near, and bound off if you come nearer.
+- **Rabbits:** they nibble, then hop away in zigzags.
+- **Ducks:** paddling on the lake, keeping their distance and quacking.
+- **Butterflies:** about the wayfarer on fine days.
+- **Fireflies:** points of light at night.
+
 ### The range of brushes
 
 A painter works from big brushes to small ones, and only goes back in with a

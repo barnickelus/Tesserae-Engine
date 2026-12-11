@@ -1187,6 +1187,13 @@
       toward the sun) and dust (warm), shown as the air along each line of sight
       holds and mixing back to its colour (`airShares`, `airOffsets`,
       `airColumn`). `&show=air` maps the constituents.
+- [x] **Time of day, weather, sound and animals** in brushwork-world:
+      - dawn, day, dusk and night;
+      - clear, cloudy, rain, fog and snow, with falling rain and snow drawn as
+        particles after the marks, stars, and the ground wet or under snow;
+      - music and sound, both synthesised (`lib/world-audio.js`);
+      - birds, crows, bats, deer, rabbits, ducks, butterflies and fireflies
+        (`lib/world-creatures.js`).
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog
