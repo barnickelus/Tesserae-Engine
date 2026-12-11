@@ -17,13 +17,16 @@
     out to the mountains in a few big strokes. They're placed per terrain chunk and per carrier as
     the wayfarer walks, cross-fading. Each material paints with its own brush: grass sweeps along
     the wind, foliage is dabbed, water is dragged long, stone is laid in blocks, the sky is scumbled.
+    The air, a gas, is a stipple of its particles in front of it all: molecules (blue), water
+    droplets (white, bright toward the sun), dust (warm), as many as the air along each line of sight holds.
 
       keys:   WASD / arrows walk · Shift run · Space jump · drag to look · wheel to zoom
       touch:  left half walks, right half looks
 
       ?style=oil        oil | divisionist | sketch
-      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost
+      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air
       &budget=1         marks × (0.4 suits a laptop without a graphics card)
+      &air=0            no air; &visibility=220 (metres to 1/e), &humidity=0.5, &dust=0.25 (against the molecules)
       &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
   -->
   <style>
@@ -166,7 +169,10 @@ scene.add(sky);
 
 // ---- the brushwork, and what it paints --------------------------------------
 let style = STYLES[q.get('style')] || STYLES.oil;
-const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015) });
+const AIR = q.get('air') === '0' ? null : {                          // the air: molecules, water, dust (brush.ts airShares)
+  visibility: +(q.get('visibility') || 220), humidity: +(q.get('humidity') || 0.5), dust: +(q.get('dust') || 0.25), sun: SUN.toArray(),
+};
+const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015), air: AIR });
 const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
 
 // materials' own brushes

@@ -418,6 +418,7 @@ varying vec3 vCol;
 varying vec4 vB, vP, vData, vRaw;
 varying vec3 vZ;
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
 vec3 ramp(float t) {       // dark blue → teal → yellow
   t = clamp(t, 0.0, 1.0);
@@ -470,7 +471,7 @@ void main() {
             : uShow == 5 ? tex : uShow == 6 ? imp : uShow == 7 ? stip : uShow == 8 ? vRaw.y : uShow == 9 ? soft
             : uShow == 10 ? vData.y : uShow == 11 ? vRaw.z / 20.0 : uShow == 12 ? log2(wpx / 2.0) / 7.0   // size: 2 … 256 px
             : vZ.z;
-    c = ramp(t) * shade;
+    c = uShow == 14 ? vec3(lum(vCol)) * 0.45 * shade : ramp(t) * shade;
     a = mask;
   }
   gl_FragColor = vec4(c, a);
@@ -479,7 +480,7 @@ void main() {
 }`;
 
 /** The data view: which value each mark shows as false colour. */
-export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size', 'lost'];
+export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size', 'lost', 'air'];
 
 const CANVAS_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const CANVAS_FRAG = /* glsl */`
@@ -491,6 +492,102 @@ void main() {
   float wy = 0.5 + 0.5 * sin(p.y * 3.14159) * sign(sin(p.x * 1.5708 + 1.0));
   float weave = mix(wx, wy, 0.5);
   gl_FragColor = vec4(uGround * (0.9 + 0.2 * weave), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+
+// ---- air: a gas, painted as its particles (brush.ts airShares, airOffsets, airColumn) --------------
+// A stipple in front of everything, one particle per cell of a lattice on the directions round the eye
+// (a cube's faces), so it turns with the world as the sky does. A particle is shown as the air between
+// the eye and what is behind it holds (airColumn); it is a molecule (blue), a droplet (white, bright
+// toward the sun) or dust (warm) in the shares that line of sight sends (airShares), coloured so that,
+// in those shares, the particles mix back to the colour of the air (airOffsets). It drifts a little.
+const AIR_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const AIR_FRAG = /* glsl */`
+#include <packing>
+uniform sampler2D uRef, uDepth;
+uniform vec2 uRes, uProj;
+uniform float uNear, uFar, uFocalPx, uTime;
+uniform mat3 uCamRot;      // the camera's turn (to the world)
+uniform mat4 uVP;          // a world direction to the canvas
+uniform vec3 uSunDir;
+uniform vec4 uAir;         // visibility (the 1/e distance), humidity, dust, colour amount
+uniform vec4 uDot;         // cell (px), dot radius (share of a cell), coverage, drift (share of a cell)
+uniform int uShow;
+varying vec2 vUv;
+float h1(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 chromaAxis(float th) {
+  vec3 RG = normalize(vec3(1.0, -0.2126 / 0.7152, 0.0));
+  vec3 BY = normalize(vec3(-0.0722 / 0.9278, -0.0722 / 0.9278, 1.0));
+  return normalize(cos(th) * RG + sin(th) * BY);
+}
+vec3 tint(float th, float chroma, float value) { return chroma * chromaAxis(th) + value; }
+float hg(float c, float g) { return (1.0 - g * g) / pow(max(1e-6, 1.0 + g * g - 2.0 * g * c), 1.5); }
+vec3 shares(float c, float e) {
+  float low = 1.0 - smoothstep(0.0, 0.3, e), lower = 1.0 - smoothstep(0.0, 0.12, e);
+  vec3 w = vec3(0.75 * (1.0 + c * c), uAir.y * (1.0 + 3.0 * low) * hg(c, 0.7), uAir.z * (1.0 + 4.0 * lower) * hg(c, 0.4));
+  return w / (w.x + w.y + w.z);
+}
+float rayDist(vec2 uv) {
+  vec2 ndc = uv * 2.0 - 1.0;
+  return -perspectiveDepthToViewZ(texture(uDepth, uv).r, uNear, uFar) * length(vec3(ndc / uProj, 1.0));
+}
+vec3 toFace(vec3 d) {
+  vec3 a = abs(d);
+  if (a.x >= a.y && a.x >= a.z) return vec3(d.x > 0.0 ? 0.0 : 1.0, d.z / a.x, d.y / a.x);
+  if (a.y >= a.z) return vec3(d.y > 0.0 ? 2.0 : 3.0, d.x / a.y, d.z / a.y);
+  return vec3(d.z > 0.0 ? 4.0 : 5.0, d.x / a.z, d.y / a.z);
+}
+vec3 fromFace(float f, vec2 uv) {
+  if (f < 1.5) return normalize(vec3(f < 0.5 ? 1.0 : -1.0, uv.y, uv.x));
+  if (f < 3.5) return normalize(vec3(uv.x, f < 2.5 ? 1.0 : -1.0, uv.y));
+  return normalize(vec3(uv.x, uv.y, f < 4.5 ? 1.0 : -1.0));
+}
+void main() {
+  vec2 ndc = vUv * 2.0 - 1.0;
+  vec3 d = normalize(uCamRot * vec3(ndc / uProj, -1.0));
+  vec3 F = toFace(d);
+  float N = max(4.0, floor(2.0 * uFocalPx / uDot.x));
+  float tp = 1.0 - exp(-rayDist(vUv) / uAir.x);
+  vec3 t0 = tint(1.5, 0.7, -0.04), t1 = tint(-1.4, 0.15, 0.12), t2 = tint(-0.55, 0.5, 0.0);   // brush.ts AIR_TINTS
+  vec4 acc = vec4(0.0);
+  for (int layer = 0; layer < 2; layer++) {
+    vec2 off = vec2(layer == 0 ? 0.0 : 0.5);
+    vec2 g = (F.yz * 0.5 + 0.5) * N + off, cl = floor(g);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 c = cl + vec2(i, j);
+      if (any(lessThan(c - off, vec2(-0.5))) || any(greaterThan(c - off, vec2(N - 0.5)))) continue;
+      vec3 key = vec3(c, F.x * 7.0 + float(layer) * 131.0);
+      float s1 = h1(key), s2 = h1(key + 17.1), s3 = h1(key + 41.7), s4 = h1(key + 73.3), s5 = h1(key + 5.9);
+      vec2 drift = uDot.w * vec2(sin(uTime * (0.6 + s4) + s1 * 40.0), cos(uTime * (0.5 + s5) + s2 * 40.0));
+      vec2 pc = c + vec2(0.15 + 0.7 * s1, 0.15 + 0.7 * s2) + drift;
+      float rad = uDot.y * (0.75 + 0.5 * s3), dd = length(g - pc);
+      if (dd > rad) continue;
+      // the particle's line of sight, and what is behind it
+      vec3 pd = fromFace(F.x, (pc - off) / N * 2.0 - 1.0);
+      vec4 clip = uVP * vec4(pd, 0.0);
+      if (clip.w <= 0.0) continue;
+      vec2 puv = clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0);
+      float tc = 1.0 - exp(-rayDist(puv) / uAir.x);
+      // as many particles as the air there holds; in front of something nearer, the air is thinner
+      float held = smoothstep(0.1, 0.9, tc);
+      float shown = smoothstep(s4 - 0.04, s4 + 0.04, held * uDot.z);
+      float a = (0.3 + 0.6 * held) * shown * clamp(tp / max(tc, 1e-4), 0.0, 1.0) * smoothstep(rad, rad * 0.4, dd);
+      if (a < 0.003) continue;
+      // which particle it is, and its colour
+      vec3 sh = shares(dot(pd, uSunDir), pd.y);
+      vec3 mean = sh.x * t0 + sh.y * t1 + sh.z * t2;
+      vec3 tk = s5 < sh.x ? t0 : (s5 < sh.x + sh.y ? t1 : t2);
+      vec3 base = textureLod(uRef, puv, log2(uDot.x)).rgb;
+      vec3 col = max(base + uAir.w * lum(base) * (tk - mean), 0.0);
+      if (uShow == 14) col = s5 < sh.x ? vec3(0.15, 0.3, 0.95) : (s5 < sh.x + sh.y ? vec3(0.95) : vec3(0.95, 0.55, 0.12));
+      acc = acc * (1.0 - a) + vec4(col * a, a);
+    }
+  }
+  if ((uShow > 0 && uShow != 14) || acc.a < 0.003) discard;
+  gl_FragColor = vec4(acc.rgb / acc.a, acc.a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -508,6 +605,8 @@ void main() {
  *   h.remove()                                 // fades out, then goes
  *
  * `carriers: [{ object, part }]` adds those at the start.
+ * `air: { visibility, humidity, dust, sun: [x, y, z], amount, cell, size, coverage, drift }`: the air as a stipple
+ * of its particles (molecules, droplets, dust) in front of everything; leave it out where there is none to see.
  * `vision: { gaze: [cx, cy, rx, ry], field, far: [onset, full] }`: where the eye is (brush.ts lostness).
  * Edges are found and contrast pushed inside the gaze ellipse at the focus distance; toward the edge of
  * sight (by `field`) and into the distance (ln depth ÷ focus from onset to full) they are lost. Move the
@@ -515,7 +614,7 @@ void main() {
  * sight (brush.ts viewContour) and its `punch` is the contrast where the eye is.
  */
 export function createBrushwork(THREE, { renderer, scene, camera, carriers = [], style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7,
-  vision = {} }) {
+  vision = {}, air = null }) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const ref = new THREE.WebGLRenderTarget(size.x, size.y, {
     type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
@@ -544,6 +643,24 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uniforms: { uGround: { value: new THREE.Color(...style.ground) }, uRes: uniforms.uRes },
     vertexShader: CANVAS_VERT, fragmentShader: CANVAS_FRAG, depthTest: false, depthWrite: false,
   });
+  // the air, if the scene has any to speak of (a studio doesn't)
+  let airMesh = null;
+  const airU = {
+    uRef: uniforms.uRef, uDepth: uniforms.uDepth, uRes: uniforms.uRes, uProj: uniforms.uProj, uNear: uniforms.uNear, uFar: uniforms.uFar,
+    uFocalPx: uniforms.uFocalPx, uShow: uniforms.uShow, uTime: { value: 0 },
+    uCamRot: { value: new THREE.Matrix3() }, uVP: { value: new THREE.Matrix4() },
+    uSunDir: { value: new THREE.Vector3(...(air?.sun || [0, 1, 0])).normalize() },
+    uAir: { value: new THREE.Vector4(air?.visibility ?? 300, air?.humidity ?? 0.5, air?.dust ?? 0.2, air?.amount ?? 0.8) },
+    uDot: { value: new THREE.Vector4(air?.cell ?? 10, air?.size ?? 0.45, air?.coverage ?? 1, air?.drift ?? 0.08) },
+  };
+  if (air) {
+    airMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: airU, vertexShader: AIR_VERT, fragmentShader: AIR_FRAG, transparent: true, depthTest: false, depthWrite: false,
+    }));
+    airMesh.frustumCulled = false; airMesh.renderOrder = 4.5; airMesh.layers.set(1);
+    scene.add(airMesh);
+  }
+  const viewTurn = new THREE.Matrix4();
   const canvas = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), canvasMat);
   canvas.frustumCulled = false; canvas.renderOrder = -10; canvas.layers.set(1);
   scene.add(canvas);
@@ -633,7 +750,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
   for (const c of carriers) add(c.object, c.part, c.opts || c.part.loose || {});
 
   return {
-    uniforms, stats, ref, add,
+    uniforms, stats, ref, add, air: airU,
     get style() { return style; },
     /** Where the eye is: the centre of interest on the canvas (NDC) and the reach of clear sight around it. */
     setGaze(cx, cy, rx = uniforms.uGaze.value.z, ry = uniforms.uGaze.value.w) { uniforms.uGaze.value.set(cx, cy, rx, ry); },
@@ -647,7 +764,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     },
     /** Advance the clock fades run on (seconds); drops carriers that have faded out. */
     tick(dt) {
-      clock += dt;
+      clock += dt; airU.uTime.value = clock;
       for (const h of handles) if (h.dying !== null && h.fade() <= 0) { handles.delete(h); detach(h); }
     },
     /** The picture, then the painting. `show`: 'paint', 'picture', or a SHOW name. */
@@ -663,12 +780,17 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
       renderer.setRenderTarget(ref); renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       uniforms.uShow.value = Math.max(0, SHOW.indexOf(show));
+      if (airMesh) {
+        airU.uCamRot.value.setFromMatrix4(camera.matrixWorld);
+        viewTurn.copy(camera.matrixWorldInverse).setPosition(0, 0, 0);
+        airU.uVP.value.multiplyMatrices(camera.projectionMatrix, viewTurn);
+      }
       scene.background = null;
       const sm = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;    // the painting casts nothing
       camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0);
       renderer.shadowMap.autoUpdate = sm;
       scene.background = bg;
     },
-    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); for (const h of [...handles]) h.remove(true); if (block) block.geometry.dispose(); },
+    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); if (airMesh) { scene.remove(airMesh); airMesh.material.dispose(); airMesh.geometry.dispose(); } for (const h of [...handles]) h.remove(true); if (block) block.geometry.dispose(); },
   };
 }

@@ -22,6 +22,9 @@
  *   lostness       found where the eye is, lost toward the edges of vision and into the distance
  *   viewContour    the stroke lies across the line of sight: flat on a receding plane, along a turning outline
  *   focusContrast  contrast is pushed where the eye is
+ *   airShares      air as its particles: molecules (blue), droplets (white, toward the sun), dust (warm)
+ *   airOffsets     each particle's colour, centred so they mix back to the air's colour
+ *   airColumn      how much air lies along a line of sight (how many particles to paint)
  *
  * Colours are linear light, as in ./optics.ts.
  */
@@ -233,4 +236,65 @@ export function viewContour(normal: [number, number, number], view: [number, num
 export function focusContrast(c: RGB, mean: RGB, punch: number, lost: number): RGB {
   const k = 1 + punch * (1 - clamp01(lost));
   return [0, 1, 2].map((i) => Math.max(0, mean[i] + (c[i] - mean[i]) * k)) as unknown as RGB;
+}
+
+// ---- air: a gas, painted as its particles ----
+//
+// Air is a mixture, and each part of it handles light its own way. Gas molecules
+// scatter short waves (Rayleigh scattering): blue, much the same in every direction.
+// Water droplets and haze scatter all colours, mostly forward (Mie scattering): white,
+// glowing toward the sun. Dust and smoke scatter warm and partly forward. The
+// air is painted as a stipple of those particles: each dot is one of them, as
+// many as the air between the eye and what is behind it holds, and their
+// colours mix back, in the eye, to the colour of the air.
+
+/** Rayleigh's phase function, normalised so its mean over all directions is 1. `c`: cos of the angle to the light. */
+export function rayleighPhase(c: number): number { return 0.75 * (1 + c * c); }
+
+/** Henyey–Greenstein's phase function (g: 0 even, → 1 all forward), normalised so its mean over all directions is 1. */
+export function henyeyGreenstein(c: number, g: number): number {
+  return (1 - g * g) / Math.pow(Math.max(1e-9, 1 + g * g - 2 * g * c), 1.5);
+}
+
+/** A constituent's tint: a hue on the chroma axis (as chromaAxis), how strong, and a value shift (linear light). */
+export interface Tint { theta: number; chroma: number; value: number }
+/** Molecules, droplets, dust. */
+export const AIR_TINTS: Tint[] = [
+  { theta: 1.5, chroma: 0.7, value: -0.04 },    // molecules: blue, a shade dark
+  { theta: -1.4, chroma: 0.15, value: 0.12 },   // droplets: white, a touch gold
+  { theta: -0.55, chroma: 0.5, value: 0 },      // dust: ochre
+];
+
+/**
+ * The share of the light each constituent sends to the eye along a line of
+ * sight: [molecules, droplets, dust], summing to 1.
+ *   cosSun     cos of the angle between the line of sight and the sun
+ *   elevation  the line of sight's height above the horizon (sine)
+ *   humidity, dust   how much of each the air holds, against its molecules (1)
+ * Water and dust hang low, so a line of sight near the horizon passes through
+ * more of them.
+ */
+export function airShares(cosSun: number, elevation: number, { humidity = 0.5, dust = 0.2 } = {}): [number, number, number] {
+  const low = 1 - smoothstep(0, 0.3, elevation), lower = 1 - smoothstep(0, 0.12, elevation);
+  const wm = rayleighPhase(cosSun);
+  const wd = Math.max(0, humidity) * (1 + 3 * low) * henyeyGreenstein(cosSun, 0.7);
+  const ws = Math.max(0, dust) * (1 + 4 * lower) * henyeyGreenstein(cosSun, 0.4);
+  const s = wm + wd + ws;
+  return [wm / s, wd / s, ws / s];
+}
+
+/**
+ * Each constituent's offset from the air's colour (per unit of its luminance),
+ * centred on the shares, so the particles, in those shares, mix back to the
+ * colour exactly: Σ shareᵢ · offsetᵢ = 0.
+ */
+export function airOffsets(shares: number[], tints: Tint[] = AIR_TINTS): RGB[] {
+  const t = tints.map((k) => { const d = chromaAxis(k.theta); return [0, 1, 2].map((i) => k.chroma * d[i] + k.value); });
+  const mean = [0, 1, 2].map((i) => t.reduce((a, ti, j) => a + shares[j] * ti[i], 0));
+  return t.map((ti) => [ti[0] - mean[0], ti[1] - mean[1], ti[2] - mean[2]] as RGB);
+}
+
+/** How much air lies along a line of sight `distance` long, 0 … 1 (Beer–Lambert; `visibility` is the 1/e distance). */
+export function airColumn(distance: number, visibility: number): number {
+  return 1 - Math.exp(-Math.max(0, distance) / Math.max(1e-9, visibility));
 }

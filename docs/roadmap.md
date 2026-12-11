@@ -1183,6 +1183,10 @@
       and into the distance (`lostness`); contrast pushed in focus
       (`focusContrast`); strokes laid across the line of sight (`viewContour`).
       Far edges lose from both sides. `&show=lost` maps it.
+- [x] **Air as its particles**: a stipple of molecules (blue), droplets (white,
+      toward the sun) and dust (warm), shown as the air along each line of sight
+      holds and mixing back to its colour (`airShares`, `airOffsets`,
+      `airColumn`). `&show=air` maps the constituents.
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog

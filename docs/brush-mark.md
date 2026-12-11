@@ -138,6 +138,49 @@ placed flow. A style's `contour` sets how far strokes turn (oil and sketch
 `brushwork-world.html` sets the gaze each frame between the wayfarer and the
 way ahead, and the focus at the wayfarer. `&show=lost` maps it.
 
+### Matter: each material in its own way, and air as its particles
+
+Each material is painted the way its matter behaves:
+
+- **Solids** take strokes. Stone is laid in blocks, grass is swept along the
+  wind, and foliage is dabbed.
+- **Liquids** are dragged long and level, and carry what they reflect.
+- **Gas, the air,** is a **stipple of its particles** (`brush.ts`:
+  `airShares`, `airOffsets`, `airColumn`).
+
+Air is a mixture, and each part of it handles light its own way:
+
+| Particle | Scatters | Painted as |
+|---|---|---|
+| gas molecules | short waves, much the same every way (Rayleigh scattering) | blue dots |
+| water droplets, haze | all colours, mostly forward (Mie scattering; Henyey–Greenstein, g 0.7) | white dots, a touch gold, crowding toward the sun |
+| dust, smoke | warm, partly forward (g 0.4) | ochre dots, hanging low |
+
+Each particle is a dot on a lattice of directions round the eye (a cube's
+faces), so the stipple turns with the world as the sky does and stays put
+as you walk. Every frame, each dot works out four things from what lies
+behind it:
+
+- **Whether it shows.** A particle shows as the air along its line of sight
+  holds: 1 − e^(−distance ÷ visibility). Near air is clear, the far ridge is
+  veiled, and the sky is all particles. In front of something nearer than
+  the particle's background, the air is thinner.
+- **What it is.** It is a molecule, a droplet or dust, in the shares that
+  line of sight sends to the eye. Those shares come from the phase function
+  of each against the angle to the sun, and from how near the horizon the
+  line runs, since water and dust hang low.
+- **Its colour.** Its tint is centred on those shares, so the particles mix
+  back, in the eye, to exactly the colour of the air, at its value.
+- **Its drift.** It moves a little, as particles do.
+
+```js
+createBrushwork(THREE, { …, air: { visibility: 220, humidity: 0.5, dust: 0.25, sun: [x, y, z] } });
+```
+
+Leave `air` out where there is none to see, such as the studio.
+`&show=air` paints the particles by kind: blue molecules, white droplets,
+gold dust.
+
 ### The range of brushes
 
 A painter works from big brushes to small ones, and only goes back in with a
@@ -169,7 +212,7 @@ mark's width, from 2 px (dark blue) to 256 px (yellow).
 yellow (1). It shows what every mark is carrying:
 
 ```
-pass tone opacity speed texture impasto stipple blend edge contrast focus size lost
+pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air
 ```
 
 `&show=picture` shows the three.js render the marks read.

@@ -6,6 +6,7 @@ import { luminance } from '../../src/core/optics.ts';
 import {
   chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
   sizeSpread, spreadArea, refineKeep, broadenBy, lostness, viewContour, focusContrast,
+  rayleighPhase, henyeyGreenstein, airShares, airOffsets, airColumn, AIR_TINTS,
 } from '../../src/core/brush.ts';
 
 const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
@@ -171,4 +172,45 @@ test('contrast is pushed where the eye is, and left alone where it is lost', () 
   const f = focusContrast(c, m, 0.4, 0);
   for (let i = 0; i < 3; i++) close(f[i] - m[i], 1.4 * (c[i] - m[i]), 1e-12);
   for (const v of focusContrast([0.01, 0.9, 0.0], [0.5, 0.5, 0.5], 2, 0)) assert.ok(v >= 0);
+});
+
+const sphereMean = (f) => { let s = 0; const n = 200000; for (let i = 0; i < n; i++) s += f(-1 + 2 * (i + 0.5) / n); return s / n; };
+
+test('the phase functions are normalised: their mean over all directions is 1', () => {
+  close(sphereMean(rayleighPhase), 1, 1e-6);
+  for (const g of [0, 0.4, 0.7]) close(sphereMean((c) => henyeyGreenstein(c, g)), 1, 1e-3, `g=${g}`);
+  assert.ok(henyeyGreenstein(1, 0.7) > henyeyGreenstein(-1, 0.7) * 50, 'forward');
+});
+
+test('air is its particles: shares sum to 1, droplets glow toward the sun, the sky overhead is molecules', () => {
+  for (const c of [-1, -0.3, 0, 0.5, 0.99]) for (const e of [-0.1, 0, 0.1, 0.5, 1]) {
+    const s = airShares(c, e);
+    close(s[0] + s[1] + s[2], 1, 1e-12);
+    for (const v of s) assert.ok(v >= 0);
+  }
+  assert.ok(airShares(0.95, 0.1)[1] > airShares(-0.5, 0.1)[1], 'toward the sun, more droplets');
+  assert.ok(airShares(0, 0.9)[0] > airShares(0, 0.02)[0], 'overhead, more molecules');
+  assert.ok(airShares(0, 0.0)[2] > airShares(0, 0.5)[2], 'dust hangs low');
+  assert.deepEqual(airShares(0.3, 0.2, { humidity: 0, dust: 0 }), [1, 0, 0]);
+});
+
+test('the particles mix back to the air\'s colour, at its value', () => {
+  for (const sh of [[1, 0, 0], [0.6, 0.3, 0.1], [0.2, 0.5, 0.3], airShares(0.9, 0.05)]) {
+    const o = airOffsets(sh);
+    for (let i = 0; i < 3; i++) close(sh.reduce((a, p, j) => a + p * o[j][i], 0), 0, 1e-12, 'mean colour');
+    close(sh.reduce((a, p, j) => a + p * luminance(o[j]), 0), 0, 1e-12, 'mean value');
+  }
+  // and they differ: blue molecules, warm dust
+  const o = airOffsets([0.5, 0.3, 0.2]);
+  assert.ok(o[0][2] - o[0][0] > 0.3, 'molecules are blue');
+  assert.ok(o[2][0] - o[2][2] > 0.3, 'dust is warm');
+  assert.ok(luminance(o[1]) > luminance(o[0]), 'droplets are lighter than molecules');
+  assert.equal(AIR_TINTS.length, 3);
+});
+
+test('the air column grows with distance toward all of it', () => {
+  close(airColumn(0, 300), 0, 0);
+  close(airColumn(300, 300), 1 - Math.exp(-1), 1e-12);
+  let prev = -1;
+  for (let d = 0; d < 3000; d += 50) { const a = airColumn(d, 300); assert.ok(a > prev && a < 1); prev = a; }
 });
