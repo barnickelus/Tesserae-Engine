@@ -444,7 +444,8 @@ function place() {
   seen.set(me.x, me.y, me.z);
 }
 function blocked(x, z) {
-  if (Math.hypot(x, z) > WORLD_R || height(x, z) < -0.9) return true;
+  if (Math.hypot(x, z) > WORLD_R) return true;
+  if (Math.hypot(x - LAKE[0], z - LAKE[1]) < LAKE_R + 2 && height(x, z) < -0.9) return true;     // wade the shallows, not the lake
   return obstacles.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r + 0.35);
 }
 function step(dt, input) {
@@ -544,7 +545,7 @@ window.brushAt = (t, sh = show) => {
   brush.render(sh);
   return brush.stats;
 };
-window.brush = { brush, stats: brush.stats, lod };
+window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height };
 window.brushReady = true;
 if (still) window.brushAt(+(q.get('t') || 0));
   </script>
