@@ -536,7 +536,9 @@ const turn = (dx, dy) => {
 };
 document.addEventListener('mousemove', (e) => { if (document.pointerLockElement === renderer.domElement) turn(e.movementX, e.movementY); });
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (view === 'first' && e.pointerType === 'mouse' && !document.pointerLockElement) { renderer.domElement.requestPointerLock?.(); return; }
+  if (view === 'first' && e.pointerType === 'mouse' && !document.pointerLockElement) {   // where it's refused, dragging still looks
+    try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch { /* drag instead */ }
+  }
   if (document.pointerLockElement) return;
   renderer.domElement.setPointerCapture(e.pointerId);
   if (e.pointerType === 'touch' && e.clientX < innerWidth / 2) touch.stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
