@@ -1157,6 +1157,22 @@
       filled as skin, not grown as hair; the photo's own shading beyond the
       rig's stays in the albedo; a photo with closed eyes paints closed lids.
 
+### M9 — The Brush Mark (a painted primitive)
+
+- [x] **BrushMark** (`src/core/BrushMark.ts`) and its rules (`src/core/brush.ts`):
+      optical pair, lightness, fat over lean, lean darks, paint load, edge
+      softness, stroke axis. All tested (`tools/test/brush.test.mjs`).
+- [x] **brush-kit** (`examples/lib/brush-kit.js`): a frame is painted in five
+      passes (block-in, masses, modelling, detail, accents). Marks are blue noise,
+      held to their surfaces. Each mark reads the three.js picture every frame:
+      colour pre-filtered to its size, the edge it is near, and its focus. It then
+      paints itself with tone, opacity, speed, texture, impasto, stipple, optical
+      blend and edge control. Three styles: oil, divisionist, sketch.
+- [x] **brushwork.html**: the Empress in a studio, painted live, with a slider on
+      each value and a false-colour view of any value (`&show=`).
+      `tools/page-shot.mjs` takes stills and film frames headless.
+- [ ] Tess scenes in Cycles' light (`--engine brush`), importance-sized marks.
+
 ## Backlog
 
 - Raw WebGL2 renderer — **deferred**. Three.js instancing is already close to

@@ -1,0 +1,86 @@
+// The brush mark's rules (src/core/brush.ts), as properties.
+//   node --test test/*.test.mjs        (from tools/; Node ≥ 22 strips the types)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { luminance } from '../../src/core/optics.ts';
+import {
+  chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
+} from '../../src/core/brush.ts';
+
+const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
+
+test('a chroma axis carries no light, at every hue', () => {
+  for (let t = 0; t < 2 * Math.PI; t += 0.3) {
+    const d = chromaAxis(t);
+    close(luminance(d), 0, 1e-12, `θ=${t}`);
+    close(Math.hypot(...d), 1, 1e-12);
+  }
+});
+
+test('an optical pair mixes back to its colour, at its luminance, in gamut', () => {
+  const colours = [[0.5, 0.3, 0.2], [0.9, 0.85, 0.7], [0.05, 0.04, 0.03], [0.2, 0.5, 0.8], [1, 1, 1], [0, 0, 0], [0.18, 0.18, 0.18]];
+  for (const c of colours) for (const amt of [0, 0.3, 1, 5]) for (const th of [0, 1, 2.5, 4]) {
+    const [a, b] = opticalPair(c, amt, th);
+    for (let i = 0; i < 3; i++) {
+      close((a[i] + b[i]) / 2, c[i], 1e-12, `mean ${c} ${amt} ${th}`);
+      assert.ok(a[i] >= -1e-12 && a[i] <= 1 + 1e-12 && b[i] >= -1e-12 && b[i] <= 1 + 1e-12, `gamut ${a} ${b}`);
+    }
+    close(luminance(a), luminance(c), 1e-12, 'a keeps the value');
+    close(luminance(b), luminance(c), 1e-12, 'b keeps the value');
+  }
+});
+
+test('a mid colour does split, and more with a larger amount', () => {
+  const c = [0.4, 0.3, 0.25];
+  const gap = (amt) => { const [a, b] = opticalPair(c, amt, 0.7); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+  assert.ok(gap(0.2) > 0.01);
+  assert.ok(gap(0.6) > gap(0.2));
+  close(gap(0), 0, 1e-12, 'no blend, no split');
+});
+
+test('lightness is CIE L*: 18% grey sits near the middle', () => {
+  close(lightness(0), 0, 1e-12);
+  close(lightness(1), 1, 1e-9);
+  close(lightness(0.18), 0.495, 0.005);
+});
+
+test('fat over lean: thick lights, thin darks, monotone in value', () => {
+  close(fatOverLean(0), 0.3, 1e-9);
+  close(fatOverLean(1), 1, 1e-9);
+  let prev = 0;
+  for (let y = 0; y <= 1; y += 0.02) { const f = fatOverLean(y); assert.ok(f >= prev - 1e-12); prev = f; }
+});
+
+test('lean darks: darks glaze, lights cover', () => {
+  close(leanDarks(0), 0.6, 1e-9);
+  close(leanDarks(1), 1, 1e-9);
+  assert.ok(leanDarks(0.02) < leanDarks(0.2));
+});
+
+test('paint load: a slow stroke stays loaded; a fast, coarse one runs dry at its tail', () => {
+  for (let s = 0; s <= 1; s += 0.1) close(paintLoad(s, 0, 1), 1, 0, 'speed 0');
+  close(paintLoad(0, 1, 1), 1, 0, 'every stroke lands loaded');
+  assert.ok(paintLoad(1, 1, 1) < 0.01, 'fast hog runs out');
+  assert.ok(paintLoad(1, 1, 0) > paintLoad(1, 1, 1), 'sable holds more');
+  let prev = 1;
+  for (let s = 0; s <= 1; s += 0.05) { const l = paintLoad(s, 0.8, 0.5); assert.ok(l <= prev + 1e-12); prev = l; }
+});
+
+test('edge softness: the lens takes edges the brush cut', () => {
+  close(edgeSoftness(0.1, 0, 10), 0.1, 1e-12);
+  close(edgeSoftness(0.1, 5, 10), 0.5, 1e-12);
+  close(edgeSoftness(0, 50, 10), 1, 1e-12, 'clamped');
+});
+
+test('stroke axis: follows the form on flats, turns along an edge, keeps its sense', () => {
+  const form = [1, 0];
+  assert.deepEqual(strokeAxis(form, [0, 0], 0), [1, 0]);
+  const flat = strokeAxis(form, [1, 0], 0.01);
+  close(flat[0], 1, 1e-9, 'below onset the form wins');
+  const edge = strokeAxis(form, [0.2, 1], 0.9);       // an edge running mostly along x
+  close(Math.hypot(...edge), 1, 1e-12);
+  const iso = [1 / Math.hypot(1, 0.2), -0.2 / Math.hypot(1, 0.2)];
+  close(edge[0], iso[0], 1e-9, 'runs along the isophote'); close(edge[1], iso[1], 1e-9);
+  const back = strokeAxis([-1, 0], [0.2, 1], 0.9);
+  assert.ok(back[0] < 0, 'keeps the form’s sense');
+});

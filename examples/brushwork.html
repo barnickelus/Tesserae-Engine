@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Brushwork</title>
+  <!--
+    brushwork.html: a three.js scene painted in brush marks (examples/lib/brush-kit.js).
+
+      ?model=models/empress.glb   any GLB (same origin)
+      &style=oil                  oil | divisionist | sketch
+      &show=paint                 paint | picture (the three.js render the marks read) | a mark's value as false
+                                  colour: pass tone opacity speed texture impasto stipple blend edge contrast focus
+      &budget=1                   scales how many marks every pass lays
+      &t=0                        the moment (seconds): the camera's orbit and the key light's swing
+      &still                      no HUD, no animation (for screenshots; window.brushAt(t) sets the moment)
+
+    Each mark is held to a point on the surface and repainted every frame from the picture under it:
+    colour (pre-filtered to its size), tone, opacity (darks thin), brush speed (taper and dry-brush break),
+    bristle texture, impasto (lights thick, lit by the light on the canvas), stipple, optical blend
+    (complementary pairs that mix back to the colour), edge control (lost in the dark and out of focus,
+    turned to run along an edge in the picture), and focus. The rules: src/core/brush.ts; the layout:
+    docs/brush-mark.md.
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d7e0ea; }
+    canvas { display: block; }
+    #hud { position: fixed; top: 12px; left: 12px; padding: 8px 10px; border-radius: 8px; width: 250px;
+      background: rgba(10,14,20,.78); border: 1px solid rgba(255,255,255,.08); max-height: calc(100vh - 40px); overflow: auto; }
+    #hud b { color: #8aa0b6; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+    #hud label { display: grid; grid-template-columns: 70px 1fr 36px; gap: 6px; align-items: center; margin-top: 4px; }
+    #hud input[type=range] { width: 100%; }
+    #hud select, #hud button { font: inherit; color: #cdd9e6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+      border-radius: 6px; padding: 3px 6px; margin: 6px 4px 0 0; }
+    #hud button.on { background: #2f6df0; border-color: #2f6df0; color: #fff; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <b>brushwork</b> <span id="count">—</span>
+    <div>
+      <select id="style"></select>
+      <select id="show"></select>
+      <button id="play">▶ play</button>
+    </div>
+    <div id="knobs"></div>
+  </div>
+  <script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createBrushwork, STYLES, SHOW } from './lib/brush-kit.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+let show = q.get('show') || 'paint';
+let style = STYLES[q.get('style')] || STYLES.oil;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(still ? 1 : Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color().setRGB(0.05, 0.04, 0.035);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.35;
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 60);
+
+// a studio: a warm key that swings, a cool fill from the sky, a rim, a floor and a wall
+const key = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.8, 0.6), 3.2);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
+Object.assign(key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.5, far: 12 });
+scene.add(key, key.target);
+scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.45, 0.55, 0.75), new THREE.Color().setRGB(0.15, 0.1, 0.07), 0.5));
+const rim = new THREE.DirectionalLight(new THREE.Color().setRGB(0.6, 0.7, 1.0), 1.6);
+rim.position.set(-2, 3, -3); scene.add(rim);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 64).rotateX(-Math.PI / 2),
+  new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.14, 0.09, 0.06), roughness: 0.85 }));
+floor.receiveShadow = true;
+const wall = new THREE.Mesh(new THREE.PlaneGeometry(10, 6),
+  new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.07, 0.065, 0.05), roughness: 1 }));
+wall.receiveShadow = true;
+scene.add(floor, wall);
+
+const gltf = await new GLTFLoader().loadAsync(q.get('model') || './models/empress.glb');
+const model = gltf.scene;
+const box = new THREE.Box3().setFromObject(model), H = box.max.y - box.min.y, c = box.getCenter(new THREE.Vector3());
+model.position.set(-c.x, -box.min.y, -c.z);
+scene.add(model);
+model.updateMatrixWorld(true);
+floor.position.y = 0; wall.position.set(0, 3, -1.6);
+const meshes = [];
+model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; meshes.push(o); } });
+
+// what the marks ride on: the model's meshes, the floor and the wall
+const partOf = (mesh) => {
+  const g = mesh.geometry;
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  return { positions: g.getAttribute('position').array, normals: g.getAttribute('normal').array, index: g.index ? g.index.array : null };
+};
+const carriers = [...meshes, floor, wall].map((object) => ({ object, part: partOf(object) }));
+for (const c of carriers.slice(meshes.length)) c.part.loose = { scale: 3, last: 2, stretch: 1.6, turn: 1.4, cover: 1.5 };   // the room: painted loose
+for (const o of [floor, wall]) o.updateMatrixWorld();
+
+const controls = still ? null : new OrbitControls(camera, renderer.domElement);
+const look = new THREE.Vector3(0, H * 0.7, 0);
+const R = H * 1.45;                    // a three-quarter figure
+function at(t) {                       // the moment: a slow quarter orbit, and the key swinging round
+  const a = 0.35 * Math.sin(t * 0.35);
+  camera.position.set(Math.sin(a) * R, H * 0.74, Math.cos(a) * R);
+  camera.lookAt(look);
+  if (controls) controls.target.copy(look);
+  const k = 0.9 + 0.5 * Math.sin(t * 0.5);
+  key.position.set(Math.sin(k) * 4, 4.2, Math.cos(k) * 4);
+}
+let t = +(q.get('t') || 0);
+at(t);
+
+const t0 = performance.now();
+const brush = createBrushwork(THREE, {
+  renderer, scene, camera, carriers, style, H, budget: +(q.get('budget') || 1),
+  focus: R, aperture: +(q.get('aperture') || 0.004),
+});
+const buildMs = Math.round(performance.now() - t0);
+
+// ---- the HUD: style, what to show, and a scale on each brush value -----------
+const $ = (id) => document.getElementById(id);
+for (const k of Object.keys(STYLES)) $('style').add(new Option(k, k, false, STYLES[k] === style));
+for (const k of ['picture', ...SHOW]) $('show').add(new Option(k, k, false, k === show));
+$('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); counts(); };
+$('show').onchange = (e) => { show = e.target.value; };
+const U = brush.uniforms;
+const knobs = [
+  ['size', U.uK0.value, 'x', 0.3, 2.5], ['opacity', U.uK0.value, 'y', 0, 1.5], ['tone', U.uK0.value, 'z', -1.5, 1.5],
+  ['speed', U.uK1.value, 'x', 0, 2], ['texture', U.uK1.value, 'y', 0, 2], ['impasto', U.uK1.value, 'z', 0, 2.5],
+  ['stipple', U.uK1.value, 'w', 0, 2], ['blend', U.uK2.value, 'x', 0, 3], ['edge', U.uK2.value, 'y', 0, 3],
+  ['curve', U.uK2.value, 'z', 0, 3], ['gates', U.uK2.value, 'w', 0, 1], ['follow', U.uFollow, 'value', 0, 1],
+  ['aperture', U.uAperture, 'value', 0, 0.03], ['relief', U.uRelief, 'value', 0, 3],
+];
+for (const [name, obj, f, lo, hi] of knobs) {
+  const l = document.createElement('label');
+  l.innerHTML = `<span>${name}</span><input type="range" min="${lo}" max="${hi}" step="0.01" value="${obj[f]}"><span>${(+obj[f]).toFixed(2)}</span>`;
+  const [inp, out] = [l.children[1], l.children[2]];
+  inp.oninput = () => { obj[f] = +inp.value; out.textContent = (+inp.value).toFixed(3).replace(/0$/, ''); };
+  $('knobs').appendChild(l);
+}
+function counts() { $('count').textContent = `${brush.stats.total.toLocaleString()} marks (${brush.stats.passes.join(' / ')})`; }
+counts();
+
+let playing = false;
+$('play').onclick = () => { playing = !playing; $('play').classList.toggle('on', playing); $('play').textContent = playing ? '❚❚ pause' : '▶ play'; };
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (playing) { t += dt; at(t); } else if (controls) controls.update();
+  brush.render(show);
+  if (!still) requestAnimationFrame(frame);
+}
+if (still) brush.render(show); else requestAnimationFrame(frame);
+
+// for the harness: set a moment and paint it
+window.brushAt = (tt, sh = show) => { t = tt; at(t); brush.render(sh); return brush.stats; };
+window.brush = { brush, stats: brush.stats, buildMs, H };
+window.brushReady = true;
+  </script>
+</body>
+</html>

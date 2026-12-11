@@ -1,0 +1,132 @@
+/**
+ * brush — the rules a brush mark follows, as plain tested functions.
+ *
+ * A brush mark (./BrushMark.ts) is the painted counterpart of a tessera. A
+ * tessera is laid once and then shows whatever light reaches it. A mark is
+ * held to a point on a surface too, but every frame it is repainted from the
+ * picture it stands in for. Where it lands, the paint it carries, and how the
+ * brush moved are all data. These rules turn the picture into that data. The
+ * GPU side (examples/lib/brush-kit.js) runs the same arithmetic per mark.
+ * tools/test/brush.test.mjs holds them to it.
+ *
+ *   opticalPair    two marks that mix, unresolved, to exactly one colour
+ *   lightness      CIE L* of a linear luminance, 0–1, which the rules below read
+ *   fatOverLean    lights carry thick paint, darks thin (impasto by value)
+ *   leanDarks      darks are laid thin and let the ground through (opacity by value)
+ *   paintLoad      the paint left on the brush along the stroke (speed, bristles)
+ *   edgeSoftness   how lost a mark's edge is: its own edge, and the lens's blur
+ *   strokeAxis     the way a mark runs: the form's flow, turned to an edge in the picture
+ *
+ * Colours are linear light, as in ./optics.ts.
+ */
+import type { RGB } from './optics';
+
+/** Relative luminance (as optics.ts's; kept here so this module has no runtime imports). */
+const luminance = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+export const smoothstep = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+// ---- optical blend: colour split between neighbours, rejoined by the eye ----
+
+/** Unit chroma directions carrying no luminance: red–green, then blue–yellow. */
+const RG: RGB = (() => { const v: RGB = [1, -0.2126 / 0.7152, 0]; const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; })();
+const BY: RGB = (() => { const a = 0.0722 / (0.2126 + 0.7152); const v: RGB = [-a, -a, 1]; const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; })();
+
+/** The chroma direction at hue angle θ: luminance-free, unit length. */
+export function chromaAxis(theta: number): RGB {
+  const c = Math.cos(theta), s = Math.sin(theta);
+  const v: RGB = [c * RG[0] + s * BY[0], c * RG[1] + s * BY[1], c * RG[2] + s * BY[2]];
+  const l = Math.hypot(...v);
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+/**
+ * Divisionism, held exact. A colour c becomes two marks, c + k·d and c − k·d,
+ * where d is a chroma direction with no luminance. Seen unresolved, the pair
+ * mixes back to c. Seen resolved, both marks have c's luminance, so the split
+ * shimmers without flickering in value. k is the amount times c's luminance,
+ * cut back so both marks stay in gamut. A grey can still split; a black can't.
+ */
+export function opticalPair(c: RGB, amount: number, theta: number): [RGB, RGB] {
+  const d = chromaAxis(theta);
+  let k = Math.max(0, amount) * luminance(c);
+  for (let i = 0; i < 3; i++) {
+    const a = Math.abs(d[i]);
+    if (a < 1e-9) continue;
+    k = Math.min(k, c[i] / a, (1 - c[i]) / a);
+  }
+  k = Math.max(0, k);
+  return [
+    [c[0] + k * d[0], c[1] + k * d[1], c[2] + k * d[2]],
+    [c[0] - k * d[0], c[1] - k * d[1], c[2] - k * d[2]],
+  ];
+}
+
+// ---- paint by value --------------------------------------------------------
+
+/** CIE L* of a linear luminance, scaled to 0–1: how light the eye calls it. */
+export function lightness(Y: number): number {
+  const y = Math.max(0, Y);
+  return clamp01((y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y) / 100);
+}
+
+/**
+ * Fat over lean, and thick lights: a painter loads the brush for the lights
+ * and scrubs the darks thin. The factor by which a mark's own impasto is laid
+ * goes from `lean` in the deepest dark to 1 in the light.
+ */
+export function fatOverLean(Y: number, lean = 0.3): number {
+  return lean + (1 - lean) * smoothstep(0.25, 0.85, lightness(Y));
+}
+
+/**
+ * Darks are laid thin and let the toned ground show; lights are opaque. The
+ * factor on a mark's opacity goes from `thin` in the dark to 1 in the light.
+ */
+export function leanDarks(Y: number, thin = 0.6): number {
+  return thin + (1 - thin) * smoothstep(0.1, 0.55, lightness(Y));
+}
+
+// ---- the stroke ------------------------------------------------------------
+
+/**
+ * Paint left on the brush at s (0 where the brush lands, 1 where it lifts).
+ * A slow stroke stays loaded to the end. A fast one runs dry towards its tail.
+ * Coarser bristles (`texture`) run dry sooner. Where a bristle's own
+ * threshold is above the load, it leaves no paint: that is the dry-brush break.
+ */
+export function paintLoad(s: number, speed: number, texture: number): number {
+  const t = clamp01(s);
+  return clamp01(1 - clamp01(speed) * Math.pow(t, 1.6) * (0.55 + 0.45 * clamp01(texture)));
+}
+
+/**
+ * How soft a mark's edge is, as a share of its width (0 sharp, 1 all fall-off).
+ * The mark's own edge control, and the lens's circle of confusion in pixels
+ * against the mark's width. Out of focus, edges are lost whatever the brush did.
+ */
+export function edgeSoftness(edge: number, cocPx: number, widthPx: number): number {
+  return clamp01(Math.max(clamp01(edge), cocPx / Math.max(1e-6, widthPx)));
+}
+
+/**
+ * The screen direction a mark runs in. `form` is its surface's flow, projected.
+ * `grad` is the picture's luminance gradient there. Where the picture has an
+ * edge (contrast above `onset`), the mark turns to run along it (the isophote),
+ * as a painter cuts an edge with the brush. Both inputs are 2D and the result
+ * is unit length; it keeps form's sense, so marks don't flip as the gradient
+ * does.
+ */
+export function strokeAxis(form: [number, number], grad: [number, number], contrast: number, onset = 0.08, full = 0.35): [number, number] {
+  const fl = Math.hypot(form[0], form[1]) || 1;
+  const f: [number, number] = [form[0] / fl, form[1] / fl];
+  const gl = Math.hypot(grad[0], grad[1]);
+  if (gl < 1e-9) return f;
+  let iso: [number, number] = [-grad[1] / gl, grad[0] / gl];
+  if (iso[0] * f[0] + iso[1] * f[1] < 0) iso = [-iso[0], -iso[1]];
+  const w = smoothstep(onset, full, contrast);
+  const x = f[0] + (iso[0] - f[0]) * w, y = f[1] + (iso[1] - f[1]) * w;
+  const l = Math.hypot(x, y);
+  return l < 1e-9 ? iso : [x / l, y / l];
+}

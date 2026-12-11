@@ -15,6 +15,7 @@ Tesserae-Engine/
 │   ├── face-plate-system.md  # Face-plate system design
 │   ├── style-packs.md        # Style-pack system design
 │   ├── tessera-object-model.md # The Tessera primitive and its enums
+│   ├── brush-mark.md         # The BrushMark primitive: passes, what a mark carries, the rules
 │   └── continuous-abstraction.md # Abstraction slider (sculpture ↔ representation)
 ├── src/                      # Engine source code
 │   ├── core/                 # Core types (Tessera + enums)
@@ -24,6 +25,7 @@ Tesserae-Engine/
 │   ├── primitive-cloud.html  # GPU-instanced tesserae perf benchmark
 │   ├── glb-sampler.html      # GLB → surface tesserae (form validation; ?model= a tess scene, in Cycles' light)
 │   ├── tess-mosaic.html      # a tess scene as a moving mosaic: tiles ride keyed objects, Cycles' light, ▶ play
+│   ├── brushwork.html        # a scene painted in brush marks, each carrying colour, tone, speed, impasto, blend, edge…
 │   ├── tessera-avatar.html   # Animated GLB → bone-skinned tesserae
 │   ├── semantic-tesserae.html # Region-based semantic sizing experiment
 │   ├── tessera-occupancy.html # Adaptive sparse-voxel tesserae with opacity
@@ -34,6 +36,7 @@ Tesserae-Engine/
 │   ├── tessera-mosaic.html   # Ground-up rethink: importance-driven octree mosaic (+ skinned rigs)
 │   ├── tessera-vibemesh.html # VibeMesh: a head built from your camera (shape, photo texture, colour), puppeted live, laid as tesserae
 │   ├── lib/tessera-kit.js    # The tessera's optical language as a module (sample → lay → drive), laid in a worker
+│   ├── lib/brush-kit.js      # The brush mark as a module: passes, placement, the per-frame read of the picture
 │   ├── lib/mcp-bridge.js     # Page side of the MCP server: screenshot, stats, graph, view, logs + page commands
 │   ├── tessera-world.html    # Navigable procedural world + two avatars
 │   ├── tessera-forge.html    # A scene you modify by describing it — typed patches, not regenerated code
@@ -53,6 +56,7 @@ Tesserae-Engine/
 - [Face-Plate System](docs/face-plate-system.md)
 - [Style Packs](docs/style-packs.md)
 - [Tessera Object Model](docs/tessera-object-model.md)
+- [The Brush Mark](docs/brush-mark.md) — the painted primitive: what one mark carries, and its rules
 - [Continuous Abstraction](docs/continuous-abstraction.md)
 - [Perception Engine](docs/perception-engine.md) — the paradigm direction
 - [Forge OpenAI Worker](docs/tessera-forge-openai-integration.md) — deploying the key-free LLM provider

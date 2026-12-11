@@ -1,0 +1,133 @@
+# The brush mark
+
+> The tessera's painted counterpart. A tessera is a tile, laid once, that shows
+> whatever light reaches it. A brush mark is held to a point on a surface too, but
+> every frame it is repainted from the picture it stands in for. One mark carries
+> all of a painter's decisions for one touch of the brush.
+
+The parts:
+
+| Part | Where |
+|---|---|
+| The rules, as tested pure functions | [`src/core/brush.ts`](../src/core/brush.ts) |
+| The mark's data shape | [`src/core/BrushMark.ts`](../src/core/BrushMark.ts) |
+| The tests | [`tools/test/brush.test.mjs`](../tools/test/brush.test.mjs) |
+| The module any three.js page can use | [`examples/lib/brush-kit.js`](../examples/lib/brush-kit.js) |
+| The demo | [`examples/brushwork.html`](../examples/brushwork.html) |
+
+## How a frame is painted
+
+1. **The picture.** The scene renders as usual into a target: linear colour with
+   mipmaps, plus depth. This is the "model" the painter looks at. Nothing in it is
+   shown.
+2. **The canvas.** A toned ground with a linen weave.
+3. **The passes**, bottom to top, the way an oil painter works:
+
+| Pass | What it is | Anchored to | Gate |
+|---|---|---|---|
+| 0 block-in | big, dark, loose: the whole canvas | the screen | — |
+| 1 masses | each form's large planes | its surface | — |
+| 2 modelling | planes turning from light to shade | its surface | — |
+| 3 detail | the drawing: small marks run along edges | its surface | only where the picture has an edge |
+| 4 accents | thick lights | its surface | only where the picture is brighter than around it and well above the frame's mean |
+
+Marks within a pass are blue noise: no two marks of one surface, facing the same
+way, sit closer than 0.7 of their spacing. Background surfaces can be painted
+*loose*: bigger, longer, freer marks, and only the first passes.
+
+## What a mark carries
+
+Fields are either **placed** (chosen once from the style and a seed) or **read**
+(filled every frame from the picture under the mark).
+
+| Value | Placed or read | What it does |
+|---|---|---|
+| anchor, normal | placed | the point it is held to; it rides with its object |
+| flow | placed | the way the form runs there: *fall* (down the form) or *contour* (round it), turned by a jitter |
+| length, width, curve | placed | the stroke's size and bend; on screen they scale with distance |
+| **colour** | read | the picture under the mark, pre-filtered to the mark's size (a mipmap level). The drawing pass reads sharper |
+| **tone** | placed | a value shift in stops: the block-in sits low, accents high |
+| **opacity** | placed, then read | glaze to opaque. *Lean darks*: in the masses and modelling, darks are laid thin |
+| **brush speed** | placed | slow is blunt and loaded; fast tapers to its lift and runs dry (*paint load*) |
+| **texture** | placed | bristle coarseness: how many streaks, and how unevenly they run dry |
+| **impasto** | placed, then read | paint thickness. *Fat over lean*: lights are thick, darks thin. Its relief is lit by the light on the canvas, a gallery light that is separate from the scene's |
+| **stipple** | placed | 0 a stroke … 1 a row of dabs |
+| **optical blend** | placed | the colour split from its neighbour's along a warm–cool axis (*optical pair*). The pair mixes back exactly, at the same value |
+| **edge control** | placed, then read | found to lost. Where the picture shows another surface, a found edge stops the mark and a lost one spills over. Nothing paints over what is in front of it |
+| **focus** | read | the lens's blur at the mark's depth: it widens the mark and loses its edge |
+| direction | read | the flow, turned to run along an edge where the picture has one (the isophote) |
+
+## The rules (`src/core/brush.ts`)
+
+| Rule | Statement | Test |
+|---|---|---|
+| `opticalPair(c, amount, θ)` | c ± k·d, d a chroma axis with no luminance | the pair's mean is c; both have c's luminance; both stay in gamut |
+| `lightness(Y)` | CIE L* / 100 | 18% grey ≈ 0.5 |
+| `fatOverLean(Y)` | impasto factor, `lean` in the dark … 1 in the light | monotone in value |
+| `leanDarks(Y)` | opacity factor, `thin` in the dark … 1 in the light | darks glaze, lights cover |
+| `paintLoad(s, speed, texture)` | paint left on the brush along the stroke | a slow stroke stays loaded; a fast, coarse one runs dry at its tail; monotone |
+| `edgeSoftness(edge, coc, width)` | the larger of the brush's edge and the lens's blur ÷ width | the lens takes edges the brush cut |
+| `strokeAxis(form, grad, contrast)` | the form's flow, turned toward the isophote as contrast rises | follows form on flats, the edge at edges, never flips sense |
+
+The vertex and fragment shaders in `brush-kit.js` run the same arithmetic per
+mark.
+
+## How a mark is packed
+
+Six `vec4` instance attributes on a 10×1 quad strip:
+
+| Attribute | x | y | z | w |
+|---|---|---|---|---|
+| `aA` | anchor x | anchor y | anchor z | pass |
+| `aN` | normal x | normal y | normal z | seed |
+| `aF` | flow x | flow y | flow z | length |
+| `aB` | width | curve | speed | texture |
+| `aP` | impasto | stipple | ±blend (sign: which side of the pair) | edge |
+| `aT` | tone | opacity | blend hue θ | gate (0 none, 1 edge, 2 light, −1 anchored to the screen) |
+
+Block-in marks keep their anchor in NDC and their flow as a screen direction.
+
+## Styles
+
+A style is the set of a painter's decisions per pass: size, aspect, coverage,
+flow, jitter, and a mean and spread for every brush value. Three ship:
+
+| Style | What it is |
+|---|---|
+| **oil** | dark warm ground, contour modelling, thick lights |
+| **divisionist** | pale ground; dabs; strong optical blend; little edge-following |
+| **sketch** | light ground, long fast dry strokes, dark hatching in the drawing pass |
+
+In the demo, a slider scales each value on every mark live: size, opacity, tone,
+speed, texture, impasto, stipple, blend, edge, curve, the two gates,
+edge-following, aperture and relief.
+
+## Seeing the data
+
+`&show=` draws each mark in false colour by one value, from dark blue (0) to
+yellow (1). It shows what every mark is carrying:
+
+```
+pass tone opacity speed texture impasto stipple blend edge contrast focus
+```
+
+`&show=picture` shows the three.js render the marks read.
+
+## Rendering headless
+
+```
+cd tools
+node page-shot.mjs "examples/brushwork.html?style=oil" out.png --size 1280x720 --shows picture,paint,impasto
+node page-shot.mjs "examples/brushwork.html" frames/ --frames 0:143:24      # f0000.png … at t = n/24
+```
+
+At 1280×720 with about 100k marks, a frame takes about 5 s in software
+rendering. On a GPU the page plays live.
+
+## Next
+
+- **Tess scenes in Cycles' light.** The picture the marks read can be the baked
+  export (tess-mosaic's colour) instead of three.js's light, so `tess film
+  --engine brush` paints the First Sight shot.
+- **Importance.** Finer marks where the surface's albedo varies (a face),
+  like the tessera's importance octree.

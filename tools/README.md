@@ -185,3 +185,14 @@ the PNG, and prints `@@TESS {json}`: exposure percentiles, clipping, and per obj
 its share of the frame, box and mean brightness from an index pass, the numbers
 `blend/tess.py render` gives for a Cycles render. `blend/tess.py render --engine three`
 calls it; see `blend/README.md` for how its light is matched to Cycles.
+
+## Pages that paint on demand: `page-shot.mjs`
+
+```
+node page-shot.mjs "examples/brushwork.html?style=oil" out.png [--size 1280x720] [--shows picture,paint,impasto] [--t 2.5]
+node page-shot.mjs "examples/brushwork.html" frames/ --frames 0:143:24      # f0000.png … at t = n/24
+```
+
+For a page that sets `window.brushReady` and `window.brushAt(t, show)` (see
+`docs/brush-mark.md`). It appends `&still`, waits for the page, then paints each
+moment and view and screenshots the canvas.
