@@ -69,6 +69,8 @@ Fields are either **placed** (chosen once from the style and a seed) or **read**
 | `paintLoad(s, speed, texture)` | paint left on the brush along the stroke | a slow stroke stays loaded; a fast, coarse one runs dry at its tail; monotone |
 | `edgeSoftness(edge, coc, width)` | the larger of the brush's edge and the lens's blur ÷ width | the lens takes edges the brush cut |
 | `strokeAxis(form, grad, contrast)` | the form's flow, turned toward the isophote as contrast rises | follows form on flats, the edge at edges, never flips sense |
+| `toneGround(mean, {relation, value, chroma})` | the toned ground for a picture: value × its L*, hue opposite / with / earth, in the earths' hues, chroma relative to value | at the value asked and in gamut; complement, key and earth hold; the nearest earth hue; a nocturne gets a dark ground |
+| `overGround(colour, ground, opacity, glow)` | thin paint mixed to read as the colour meant over the ground, save the glow | opacity·paint + (1 − opacity)·ground = the colour meant; never below black |
 
 The vertex and fragment shaders in `brush-kit.js` run the same arithmetic per
 mark.
@@ -95,13 +97,65 @@ flow, jitter, and a mean and spread for every brush value. Three ship:
 
 | Style | What it is |
 |---|---|
-| **oil** | dark warm ground, contour modelling, thick lights |
-| **divisionist** | pale ground; dabs; strong optical blend; little edge-following |
-| **sketch** | light ground, long fast dry strokes, dark hatching in the drawing pass |
+| **oil** | a ground toned for the picture (its complement, in the earths, under its key); contour modelling, thick lights |
+| **divisionist** | a pale ground in the picture's own hue; dabs; strong optical blend; little edge-following |
+| **sketch** | paper, the colour it is; long fast dry strokes, dark hatching in the drawing pass |
 
 In the demo, a slider scales each value on every mark live: size, opacity, tone,
 speed, texture, impasto, stipple, blend, edge, curve, the two gates,
 edge-following, aperture, relief, refine, broaden, sight, punch and contour.
+
+### The ground: toned for the picture
+
+A painter rarely paints on white. The canvas is toned first (the
+imprimatura), and the ground is chosen for the painting to come. Where it
+shows, between strokes, through dry-brush and scumble, and through the thin
+darks, it is part of the painting's colour.
+
+Measured in the valley (a frame painted on a black ground, then on a white
+one): the ground shows through about 2% of the frame. Nearly all of that is in
+the sky and on the tower, where the paint is a scumble and a stipple, and there
+it shows in whole gaps. So the ground matters less for how much of it shows
+than for what it is where it does.
+
+`style.tone` sets it:
+
+- **Value under the key.** The ground's lightness is `value` × the picture's
+  lightness. Oil uses 0.7, so the ground sits just below the middle of the
+  picture. A fixed ground can't do this, because the key changes:
+  - the old fixed sienna was lighter than the night sky, so it glinted through
+    it as orange flecks that read as holes;
+  - toned, the flecks there sit about 2 L* under their surround (they were
+    4 L* over);
+  - at dusk they sit about 5 L* under the sky's scumble: dark under light, the
+    scumble's own look.
+- **Hue in relation to the picture.**
+  - `complement` (oil): the flecks vibrate against the paint over them. Where
+    they are too small to resolve, they mix in optically and quiet it, which
+    binds the colours together.
+  - `key`: the picture's own hue; harmony by sameness.
+  - `earth`: a warm earth whatever the picture.
+- **In the earths.** Grounds are made of earth pigments, so the hue is the
+  nearest earth (`EARTH_HUES`: red oxide through sienna to ochre, and green
+  earth). Without this, the complement of a green-and-blue landscape is a
+  violet, which no one would tone a canvas with.
+  - Under the valley by day or dusk the nearest earth is green earth.
+  - Under its night it is a dark red earth.
+  - Under the warm studio it is green earth again: terre verte, the old
+    masters' ground under flesh.
+- **Chroma relative to value** (`chroma` 0.6: between a raw umber and a burnt
+  sienna), so a dark ground stays an earth and doesn't glow like a dye.
+- **Read from the picture.** The ground is computed from the picture's mean
+  (its last mip) into one texel each frame, and eased over about a second, so
+  it follows the time of day and the weather but not every turn of the head.
+- **The block-in is mixed for it.** The thin first layer, laid straight on the
+  ground, is mixed so that over it it reads as the colour meant (`overGround`),
+  save `glow`: oil lets half the ground's warmth or coolness through.
+
+`&ground=complement | key | earth | untoned` and the world's HUD menu switch
+the relation. `brush.setGround([r, g, b])` fixes the colour, and
+`brush.setGround(null)` gives the style's own. `&show=ground` paints the marks
+grey, so the ground shows in its colour wherever it comes through.
 
 ### Vision: found where the eye is, lost elsewhere
 
@@ -278,7 +332,7 @@ mark's width, from 2 px (dark blue) to 256 px (yellow).
 yellow (1). It shows what every mark is carrying:
 
 ```
-pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air
+pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air ground
 ```
 
 `&show=picture` shows the three.js render the marks read.

@@ -32,10 +32,11 @@
       touch:  left half walks, right half looks; the eye button switches the view
 
       ?style=oil        oil | divisionist | sketch
-      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air
+      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air ground
       &budget=1         marks × (0.4 suits a laptop without a graphics card; phones and tablets start at 0.6)
       &view=first       first person (default: third)
       &res=auto         the canvas's resolution follows the frame rate (auto), or a fixed pixel ratio
+      &ground=complement  the canvas toned for the picture: complement | key | earth (hues in the earths), or untoned
       &time=dusk        dawn | day | dusk | night
       &weather=clear    clear | cloudy | rain | fog | snow
       &air=0            no air; &visibility=220 (metres to 1/e), &humidity=0.5, &dust=0.25 (against the molecules)
@@ -48,6 +49,7 @@
     canvas { display: block; }
     #hud { position: fixed; top: 12px; left: 12px; padding: 8px 10px; border-radius: 8px; max-width: calc(100vw - 48px);
       background: rgba(22,16,10,.7); border: 1px solid rgba(255,230,200,.12); }
+    #count { font-variant-numeric: tabular-nums; }
     #hud b { color: #e9c58f; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
     #hud select { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16);
       border-radius: 6px; padding: 2px 6px; margin: 6px 4px 0 0; }
@@ -70,7 +72,7 @@
 <body>
   <div id="hud">
     <b>brushwork · world</b> <span id="count">—</span>
-    <div><select id="style"></select><select id="show"></select></div>
+    <div><select id="style"></select><select id="show"></select><select id="ground" title="the canvas's ground"></select></div>
     <div><select id="time" title="time of day (T)"></select><select id="weather" title="weather (Y)"></select></div>
     <div><button id="view">first person</button><button id="music" aria-pressed="false">music off</button><button id="sound" aria-pressed="false">sound off</button></div>
     <div id="help">WASD walk · Shift run · Space jump · drag to look · V view · T time · Y weather · M music · N sound</div>
@@ -589,8 +591,19 @@ function input() {
 const $ = (id) => document.getElementById(id);
 for (const k of Object.keys(STYLES)) $('style').add(new Option(k, k, false, STYLES[k] === style));
 for (const k of ['picture', ...SHOW]) $('show').add(new Option(k, k, false, k === show));
-$('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); };
+$('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); setGround($('ground').value); };
 $('show').onchange = (e) => { show = e.target.value; };
+// the ground: toned for the picture (its hue the complement's, the picture's own, or a warm earth,
+// always in the earths), or the canvas as the style has it
+const GROUNDS = { complement: { relation: 'complement' }, key: { relation: 'key' }, earth: { relation: 'earth' }, untoned: 'untoned' };
+function setGround(k) {
+  const g = GROUNDS[k] ? k : 'complement';
+  brush.setGround(g === 'untoned' ? style.ground : style.tone ? GROUNDS[g] : null);
+  $('ground').value = g;
+}
+for (const k of Object.keys(GROUNDS)) $('ground').add(new Option(k === 'untoned' ? 'ground: as it comes' : `ground: ${k}`, k));
+$('ground').onchange = (e) => setGround(e.target.value);
+setGround(q.get('ground') || 'complement');
 $('view').onclick = () => setView(view === 'first' ? 'third' : 'first');
 for (const k of TIME_NAMES) $('time').add(new Option(k, k, false, k === wx.time));
 for (const k of WEATHER_NAMES) $('weather').add(new Option(k, k, false, k === wx.weather));

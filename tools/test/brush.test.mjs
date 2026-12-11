@@ -7,6 +7,7 @@ import {
   chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
   sizeSpread, spreadArea, refineKeep, broadenBy, lostness, viewContour, focusContrast,
   rayleighPhase, henyeyGreenstein, airShares, airOffsets, airColumn, AIR_TINTS,
+  luminanceOf, hueOf, toneGround, overGround, EARTH, EARTH_HUES, earthHue,
 } from '../../src/core/brush.ts';
 
 const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
@@ -214,3 +215,80 @@ test('the air column grows with distance toward all of it', () => {
   let prev = -1;
   for (let d = 0; d < 3000; d += 50) { const a = airColumn(d, 300); assert.ok(a > prev && a < 1); prev = a; }
 });
+
+test('luminanceOf undoes lightness', () => {
+  for (let Y = 0; Y <= 1; Y += 0.01) close(luminanceOf(lightness(Y)), Y, 1e-9, `Y=${Y}`);
+});
+
+test('hueOf reads back the hue it was made with, and a grey has no chroma', () => {
+  for (let th = -3; th < 3; th += 0.4) {
+    const d = chromaAxis(th), c = [0.3 + 0.1 * d[0], 0.3 + 0.1 * d[1], 0.3 + 0.1 * d[2]];
+    const h = hueOf(c);
+    close(Math.cos(h.theta), Math.cos(th), 1e-9); close(Math.sin(h.theta), Math.sin(th), 1e-9);
+    close(h.chroma, 0.1 / 0.3, 1e-9);
+  }
+  close(hueOf([0.4, 0.4, 0.4]).chroma, 0, 1e-12);
+});
+
+const scenes = { day: [0.18, 0.26, 0.2], dusk: [0.32, 0.22, 0.14], night: [0.012, 0.018, 0.04], studio: [0.08, 0.06, 0.05], grey: [0.2, 0.2, 0.2] };
+test('the ground sits under the picture\'s key, at the value asked, in gamut', () => {
+  for (const [name, m] of Object.entries(scenes)) for (const value of [0.6, 0.8, 1, 1.3]) for (const relation of ['complement', 'key', 'earth']) {
+    const g = toneGround(m, { relation, value });
+    close(lightness(luminance(g)), Math.min(1, value * lightness(luminance(m))), 1e-9, `${name} ${relation} ${value}`);
+    for (const v of g) assert.ok(v >= -1e-12 && v <= 1 + 1e-12, `${name} ${relation} gamut ${g}`);
+  }
+  // a nocturne gets a dark ground, a sunlit day a lighter one
+  assert.ok(luminance(toneGround(scenes.night)) < 0.3 * luminance(toneGround(scenes.day)));
+});
+
+test('the ground\'s hue answers the picture: opposite it, with it, or earth', () => {
+  for (const name of ['day', 'dusk', 'night']) {
+    const m = scenes[name], hm = hueOf(m);
+    const comp = hueOf(toneGround(m, { relation: 'complement' })), key = hueOf(toneGround(m, { relation: 'key' }));
+    const free = { earths: false };
+    assert.ok(Math.cos(hueOf(toneGround(m, { relation: 'complement', ...free })).theta - hm.theta) < -0.99, `${name} complement`);
+    assert.ok(Math.cos(hueOf(toneGround(m, { relation: 'key', ...free })).theta - hm.theta) > 0.99, `${name} key`);
+    // in earths: the earth hue nearest the one asked
+    close(Math.cos(comp.theta - earthHue(hm.theta + Math.PI)), 1, 1e-9, `${name} complement in earths`);
+    close(Math.cos(key.theta - earthHue(hm.theta)), 1, 1e-9, `${name} key in earths`);
+    close(Math.cos(hueOf(toneGround(m, { relation: 'earth' })).theta - EARTH), 1, 1e-9, `${name} earth`);
+  }
+  close(Math.cos(hueOf(toneGround(scenes.grey)).theta - EARTH), 1, 1e-9, 'a grey picture: earth');
+  assert.ok(hueOf(toneGround(scenes.day, { chroma: 0 })).chroma < 1e-9, 'chroma 0: a grey ground');
+});
+
+test('thin paint over the ground reads as the colour meant, save the glow', () => {
+  const ground = [0.2, 0.1, 0.05];
+  for (const c of [[0.5, 0.4, 0.3], [0.1, 0.3, 0.6], [0.6, 0.6, 0.6]]) for (const a of [0.5, 0.85, 1]) {
+    const p = overGround(c, ground, a, 0);
+    for (let i = 0; i < 3; i++) close(a * p[i] + (1 - a) * ground[i], c[i], 1e-12, `${c} ${a}`);
+    assert.deepEqual(overGround(c, ground, a, 1), c);
+  }
+  // no paint is darker than black: a deep dark lets the ground through regardless
+  const d = overGround([0.01, 0.01, 0.01], ground, 0.7, 0);
+  assert.ok(d.every((v) => v >= 0) && d[0] === 0);
+  assert.deepEqual(overGround([0.3, 0.2, 0.1], ground, 1, 0), [0.3, 0.2, 0.1]);
+});
+
+test('a ground is made in the earths: the nearest earth hue, and earth hues are kept', () => {
+  const inEarth = (t) => EARTH_HUES.some(([a, b]) => [-1, 0, 1].some((k) => t + 2 * Math.PI * k >= a - 1e-12 && t + 2 * Math.PI * k <= b + 1e-12));
+  for (let t = -Math.PI; t < Math.PI; t += 0.05) {
+    const e = earthHue(t);
+    assert.ok(inEarth(e), `θ=${t} → ${e}`);
+    if (inEarth(t)) close(Math.cos(e - t), 1, 1e-12);
+  }
+  // the landscape's grounds: a green day → red earth, a warm dusk → green earth, a blue night → ochre
+  const th = (m) => hueOf(toneGround(m)).theta;
+  assert.ok(th([0.18, 0.26, 0.2]) > -0.6 && th([0.18, 0.26, 0.2]) <= -0.1 + 1e-9, 'day: red earth');
+  assert.ok(Math.cos(th([0.32, 0.22, 0.14]) - 2.9) > Math.cos(0.45), 'dusk: green earth');
+  assert.ok(th([0.012, 0.018, 0.04]) < -0.9, 'night: ochre');
+});
+
+test('a ground\'s chroma is relative to its value, as far as gamut allows', () => {
+  for (const m of Object.values(scenes)) for (const chroma of [0.2, 0.6, 0.85]) {
+    const g = toneGround(m, { chroma }), h = hueOf(g);
+    assert.ok(h.chroma <= chroma + 1e-9, `${m} ${chroma}: ${h.chroma}`);
+  }
+  close(hueOf(toneGround(scenes.day, { chroma: 0.4 })).chroma, 0.4, 1e-9, 'in gamut: as asked');
+});
+

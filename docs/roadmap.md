@@ -1194,6 +1194,10 @@
       - music and sound, both synthesised (`lib/world-audio.js`);
       - birds, crows, bats, deer, rabbits, ducks, butterflies and fireflies
         (`lib/world-creatures.js`).
+- [x] **The toned ground**: the canvas is toned for the picture under its
+      key, its hue in relation to the picture's and limited to the earths
+      (`toneGround`). It is eased as the picture changes. The block-in is mixed
+      to read right over it (`overGround`). `&show=ground` maps where it shows.
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog

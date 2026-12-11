@@ -25,6 +25,9 @@
  *   airShares      air as its particles: molecules (blue), droplets (white, toward the sun), dust (warm)
  *   airOffsets     each particle's colour, centred so they mix back to the air's colour
  *   airColumn      how much air lies along a line of sight (how many particles to paint)
+ *   hueOf          a colour's hue angle on the chroma axis, and how coloured it is for its value
+ *   toneGround     the toned ground (imprimatura) for a picture: value under its key, hue in relation to it
+ *   overGround     thin paint mixed so that, over the ground, it reads as the colour meant (save the glow let through)
  *
  * Colours are linear light, as in ./optics.ts.
  */
@@ -298,3 +301,92 @@ export function airOffsets(shares: number[], tints: Tint[] = AIR_TINTS): RGB[] {
 export function airColumn(distance: number, visibility: number): number {
   return 1 - Math.exp(-Math.max(0, distance) / Math.max(1e-9, visibility));
 }
+
+// ---- the ground --------------------------------------------------------------
+
+/** The luminance at a CIE lightness L (0–1): lightness's inverse. */
+export function luminanceOf(L: number): number {
+  const f = (L * 100 + 16) / 116;
+  return L > 0.08 ? f * f * f : (L * 100 * 27) / 24389;
+}
+
+/**
+ * A colour's hue: its angle θ on the chroma axis (chromaAxis(θ) points its way)
+ * and its chroma relative to its luminance (0 for a grey).
+ */
+export function hueOf(c: RGB): { theta: number; chroma: number } {
+  const Y = luminance(c), d = [c[0] - Y, c[1] - Y, c[2] - Y];           // luminance-free: in the plane RG and BY span
+  const a = d[0] * RG[0] + d[1] * RG[1] + d[2] * RG[2], b = d[0] * BY[0] + d[1] * BY[1] + d[2] * BY[2];
+  const g = RG[0] * BY[0] + RG[1] * BY[1] + RG[2] * BY[2];              // RG and BY aren't orthogonal
+  const x = (a - g * b) / (1 - g * g), y = (b - g * a) / (1 - g * g);
+  return { theta: Math.atan2(y, x), chroma: Math.hypot(...d) / Math.max(Y, 1e-6) };
+}
+
+/** The old masters' warm earth (a burnt sienna's hue), where a ground's hue has nothing else to go by. */
+export const EARTH = -0.6;
+/**
+ * The hues grounds are made in: the earths. The warm run (red oxide, burnt
+ * sienna, yellow ochre) and green earth. No earth is violet or blue.
+ */
+export const EARTH_HUES: [number, number][] = [[-1.35, -0.1], [2.55, 3.3]];
+/** The earth hue nearest θ. */
+export function earthHue(theta: number): number {
+  let best = theta, far = Infinity;
+  for (const [a, b] of EARTH_HUES) for (let k = -1; k <= 1; k++) {
+    const t = theta + 2 * Math.PI * k, c = Math.min(b, Math.max(a, t)), d = Math.abs(t - c);
+    if (d < far) { far = d; best = c; }
+  }
+  return best;
+}
+
+export type GroundRelation = 'complement' | 'key' | 'earth';
+/**
+ * The toned ground for a picture whose mean colour is `mean`: a painter tones
+ * the canvas before painting, in relation to the picture to come.
+ *
+ * - **Value**: a share of the picture's lightness (L*). Under 1 sets it a little
+ *   below the key, so where it shows between and through strokes it reads as a
+ *   half-tone in the picture's own key, never as a hole: a ground lighter than
+ *   a nocturne glints, one darker than a sunlit day goes dead.
+ * - **Hue**: `complement` (opposite the picture's: the flecks vibrate against the
+ *   passages over them, and where they are too small to see they mix in and
+ *   quiet them, which is what binds the colours together), `key` (the picture's
+ *   own: harmony by sameness), or `earth` (a warm earth whatever the picture). A
+ *   near-grey picture has no hue to answer, so it falls back to earth.
+ * - **Earths**: a ground is made of earth pigments, so its hue is the earth hue
+ *   nearest the one asked (EARTH_HUES). Under a green and blue landscape the
+ *   exact complement is a violet, and the nearest earth is a red oxide. Under a
+ *   warm dusk it is a blue, and the nearest earth is green earth. Under a blue
+ *   night it is a yellow, and the nearest earth is an ochre.
+ *   `earths: false` lifts this.
+ * - **Chroma**: relative to its value (chroma ÷ luminance, as hueOf reads it),
+ *   as far as gamut allows. A burnt sienna is about 0.85 and a raw umber
+ *   about 0.4, so a dark ground stays an earth and doesn't glow like a dye.
+ */
+export function toneGround(mean: RGB, { relation = 'complement' as GroundRelation, value = 0.7, chroma = 0.6, earths = true } = {}): RGB {
+  const Yg = luminanceOf(Math.min(1, value * lightness(luminance(mean))));
+  const h = hueOf(mean), w = relation === 'earth' ? 0 : smoothstep(0.03, 0.15, h.chroma);
+  const t = relation === 'complement' ? h.theta + Math.PI : h.theta;
+  const x = w * Math.cos(t) + (1 - w) * Math.cos(EARTH), y = w * Math.sin(t) + (1 - w) * Math.sin(EARTH);
+  const th = Math.atan2(y, x), d = chromaAxis(earths ? earthHue(th) : th);
+  let kmax = Infinity;
+  for (let i = 0; i < 3; i++) if (Math.abs(d[i]) > 1e-9) kmax = Math.min(kmax, d[i] < 0 ? Yg / -d[i] : (1 - Yg) / d[i]);
+  const k = Math.min(Math.max(0, chroma) * Yg, Math.max(0, kmax));
+  return [Yg + k * d[0], Yg + k * d[1], Yg + k * d[2]];
+}
+
+/**
+ * Thin paint over the ground: laid at `opacity` over `ground` it reads as
+ * opacity·paint + (1 − opacity)·ground. A painter mixes it so that it reads as
+ * the colour meant, save for the glow they want through it: `glow` 0 mixes it
+ * exactly (as far as paint can: none is darker than black), 1 lays the colour
+ * meant as it is and lets the ground show through it.
+ */
+export function overGround(colour: RGB, ground: RGB, opacity: number, glow = 0): RGB {
+  const a = Math.max(opacity, 1e-3);
+  return [0, 1, 2].map((i) => {
+    const exact = Math.max(0, (colour[i] - (1 - a) * ground[i]) / a);
+    return exact + (colour[i] - exact) * clamp01(glow);
+  }) as RGB;
+}
+

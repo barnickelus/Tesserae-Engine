@@ -45,6 +45,12 @@ export function mulberry32(a) {
 // share of it), and the masses broaden by up to `broaden` where it doesn't.
 // So flat light and open ground stay in big strokes, and the brushes get
 // smaller toward the edges, the features, the busy places.
+// The ground: `ground` is the canvas's colour as it comes; `tone`, if given, tones it for the picture
+// (brush.ts toneGround): `value` × the picture's lightness, its hue `relation` to the picture's
+// (complement · key · earth) at `chroma`, in the earths' hues (a ground is made of earth pigments), eased as
+// the picture changes. Thin paint laid straight on it
+// (the block-in) is mixed to read as the colour meant over it (brush.ts overGround), save `glow`.
+// The sketch has none: paper is the colour it is.
 const P = (size, aspect, cover, flow, turn, brush, gate) => ({ size, aspect, cover, flow, turn, brush, gate });
 const B = (o) => Object.assign({
   curve: [0.15, 0.3], speed: [0.5, 0.25], texture: [0.5, 0.25], impasto: [0.4, 0.2], stipple: [0, 0],
@@ -53,7 +59,7 @@ const B = (o) => Object.assign({
 
 export const STYLES = {
   oil: {
-    name: 'oil', ground: [0.22, 0.12, 0.06], relief: 1, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
+    name: 'oil', ground: [0.22, 0.12, 0.06], tone: { relation: 'complement', value: 0.7, chroma: 0.6, glow: 0.5 }, relief: 1, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
     ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.6, widest: 0.07 }, contour: 0.85, punch: 0.35,
     passes: [
       P(0.09, 2.2, 1.6, 'any', 3.2, B({ speed: [0.75, 0.15], texture: [0.85, 0.1], impasto: [0.05, 0.05], edge: [0.6, 0.2], tone: [-0.45, 0.2], opacity: [0.85, 0.1], blend: [0.03, 0.03] })),
@@ -64,7 +70,7 @@ export const STYLES = {
     ],
   },
   divisionist: {
-    name: 'divisionist', ground: [0.55, 0.5, 0.42], relief: 0.6, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 0.3,
+    name: 'divisionist', ground: [0.55, 0.5, 0.42], tone: { relation: 'key', value: 1.25, chroma: 0.12, glow: 0.3 }, relief: 0.6, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 0.3,
     ranges: [1.2, 1.0, 1.0, 0.8, 0.6], refine: { threshold: 0.04, octaves: 1.2, broaden: 0.3, widest: 0.05 }, contour: 0.3, punch: 0.25,
     passes: [
       P(0.07, 1.4, 1.4, 'any', 3.2, B({ speed: [0.4, 0.2], texture: [0.4, 0.2], impasto: [0.05, 0.05], edge: [0.5, 0.2], tone: [-0.2, 0.2], opacity: [0.7, 0.1], blend: [0.3, 0.1] })),
@@ -251,6 +257,8 @@ uniform vec4 uRefine;      // the range of brushes: threshold, octaves to the pa
 uniform vec4 uGaze;        // the centre of interest (NDC) and the reach of clear sight (an ellipse, NDC)
 uniform vec4 uVision;      // how much the edge of sight loses, distance lost from … to (ln of depth ÷ focus), contrast where found
 uniform float uContour;    // how far strokes turn to lie across the line of sight (brush.ts viewContour)
+uniform sampler2D uGroundTex;   // the ground's colour (1×1, the key pass's)
+uniform float uGlow;       // how much of the ground thin paint lets through (brush.ts overGround)
 attribute vec4 aA, aN, aF, aB, aP, aT;
 varying vec2 vST;          // along (0 lands … 1 lifts), across (−0.65 … 0.65 of the width)
 varying vec3 vCol;
@@ -386,6 +394,12 @@ void main() {
   float k = amt * lum(col);
   for (int i = 0; i < 3; i++) { float a = abs(d[i]); if (a > 1e-6) k = min(k, min(col[i], max(0.0, 1.0 - col[i])) / a); }
   col += sgn * max(k, 0.0) * d;
+  // the block-in is laid straight on the ground, thin: mixed to read right over it, save the glow (brush.ts overGround)
+  if (pass < 0.5) {
+    float a0 = max(clamp(aT.y * uK0.y, 0.0, 1.0), 1e-3);
+    vec3 gr = texture(uGroundTex, vec2(0.5)).rgb, exact = max((col - (1.0 - a0) * gr) / a0, 0.0);
+    col = exact + (col - exact) * uGlow;
+  }
   // the quad: along D, across its normal, bent
   float s = position.x, v = position.y * 1.3;
   vec2 N = vec2(-D.y, D.x);
@@ -471,7 +485,7 @@ void main() {
             : uShow == 5 ? tex : uShow == 6 ? imp : uShow == 7 ? stip : uShow == 8 ? vRaw.y : uShow == 9 ? soft
             : uShow == 10 ? vData.y : uShow == 11 ? vRaw.z / 20.0 : uShow == 12 ? log2(wpx / 2.0) / 7.0   // size: 2 … 256 px
             : vZ.z;
-    c = uShow == 14 ? vec3(lum(vCol)) * 0.45 * shade : ramp(t) * shade;
+    c = uShow >= 14 ? vec3(lum(vCol)) * 0.45 * shade : ramp(t) * shade;    // air, ground: the marks grey
     a = mask;
   }
   gl_FragColor = vec4(c, a);
@@ -480,22 +494,56 @@ void main() {
 }`;
 
 /** The data view: which value each mark shows as false colour. */
-export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size', 'lost', 'air'];
+export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size', 'lost', 'air', 'ground'];
 
 const CANVAS_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const CANVAS_FRAG = /* glsl */`
-uniform vec3 uGround; uniform vec2 uRes;
+uniform sampler2D uGroundTex; uniform vec2 uRes;
 varying vec2 vUv;
 void main() {
   vec2 p = vUv * uRes / 3.0;                         // a linen weave, about 3 px a thread
   float wx = 0.5 + 0.5 * sin(p.x * 3.14159) * sign(sin(p.y * 1.5708));
   float wy = 0.5 + 0.5 * sin(p.y * 3.14159) * sign(sin(p.x * 1.5708 + 1.0));
   float weave = mix(wx, wy, 0.5);
-  gl_FragColor = vec4(uGround * (0.9 + 0.2 * weave), 1.0);
+  gl_FragColor = vec4(texture(uGroundTex, vec2(0.5)).rgb * (0.9 + 0.2 * weave), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
+
+// The ground for the picture (brush.ts toneGround), eased toward it: one texel, read by the canvas and the marks.
+const KEY_FRAG = /* glsl */`
+uniform sampler2D uRef, uPrev;
+uniform vec3 uGround;      // the canvas as it comes (relation 0), and where toning starts
+uniform vec4 uTone;        // relation (0 as it comes, 1 complement, 2 key, 3 earth), value, chroma, ease (0 … 1 this frame)
+varying vec2 vUv;
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float lstar(float Y) { Y = max(Y, 0.0); return clamp((Y > 0.008856 ? 116.0 * pow(Y, 1.0 / 3.0) - 16.0 : 903.3 * Y) / 100.0, 0.0, 1.0); }
+float lumOf(float L) { float f = (L * 100.0 + 16.0) / 116.0; return L > 0.08 ? f * f * f : L * 100.0 * 27.0 / 24389.0; }
+const vec3 RG = vec3(0.958546, -0.284937, 0.000000), BY = vec3(-0.077351, -0.077351, 0.993999);   // brush.ts's chroma axes
+void main() {
+  vec3 g = uGround;
+  if (uTone.x > 0.5) {
+    vec3 m = textureLod(uRef, vec2(0.5), 20.0).rgb;            // the picture's mean
+    float Y = lum(m), Yg = lumOf(min(1.0, uTone.y * lstar(Y)));
+    vec3 d = m - Y;
+    float a = dot(d, RG), b = dot(d, BY), gg = dot(RG, BY);
+    vec2 h = vec2(a - gg * b, b - gg * a) / (1.0 - gg * gg);
+    float w = uTone.x > 2.5 ? 0.0 : smoothstep(0.03, 0.15, length(d) / max(Y, 1e-6));
+    vec2 dir = w * normalize(h + 1e-9) * (uTone.x < 1.5 ? -1.0 : 1.0) + (1.0 - w) * vec2(cos(-0.6), sin(-0.6));   // brush.ts EARTH
+    float th = atan(dir.y, dir.x), best = th, far = 1e9;         // the nearest earth hue (brush.ts earthHue)
+    for (int j = 0; j < 2; j++) for (int k = -1; k <= 1; k++) {
+      vec2 arc = j == 0 ? vec2(-1.35, -0.1) : vec2(2.55, 3.3);
+      float t = th + 6.2831853 * float(k), c = clamp(t, arc.x, arc.y);
+      if (abs(t - c) < far) { far = abs(t - c); best = c; }
+    }
+    vec3 ax = normalize(cos(best) * RG + sin(best) * BY);
+    float kmax = 1e9;
+    for (int i = 0; i < 3; i++) if (abs(ax[i]) > 1e-6) kmax = min(kmax, ax[i] < 0.0 ? Yg / -ax[i] : (1.0 - Yg) / ax[i]);
+    g = Yg + min(max(uTone.z, 0.0) * Yg, max(kmax, 0.0)) * ax;     // chroma relative to its value
+  }
+  gl_FragColor = vec4(mix(texture(uPrev, vec2(0.5)).rgb, g, uTone.w), 1.0);
+}`;
 
 // ---- air: a gas, painted as its particles (brush.ts airShares, airOffsets, airColumn) --------------
 // A stipple in front of everything, one particle per cell of a lattice on the directions round the eye
@@ -631,6 +679,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uGaze: { value: new THREE.Vector4(...(vision.gaze || [0, 0.1, 0.55, 0.85])) },
     uVision: { value: new THREE.Vector4(vision.field ?? 1, ...(vision.far || [1.6, 4.2]), 0) },
     uContour: { value: 0 },
+    uGroundTex: { value: null }, uGlow: { value: 1 },
     uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 }, uFade: { value: 1 }, uProj: { value: new THREE.Vector2(1, 1) },
   };
   const material = new THREE.ShaderMaterial({
@@ -640,9 +689,31 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
   const quad = new THREE.PlaneGeometry(1, 1, 10, 1);
   quad.translate(0.5, 0, 0);                         // x: 0 … 1 along, y: −0.5 … 0.5 across
   const canvasMat = new THREE.ShaderMaterial({
-    uniforms: { uGround: { value: new THREE.Color(...style.ground) }, uRes: uniforms.uRes },
+    uniforms: { uGroundTex: uniforms.uGroundTex, uRes: uniforms.uRes },
     vertexShader: CANVAS_VERT, fragmentShader: CANVAS_FRAG, depthTest: false, depthWrite: false,
   });
+  // the ground: one texel, toned for the picture and eased (KEY_FRAG), ping-ponged
+  const keyRT = [0, 1].map(() => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
+  const keyU = { uRef: uniforms.uRef, uPrev: { value: keyRT[1].texture }, uGround: { value: new THREE.Color(...style.ground) }, uTone: { value: new THREE.Vector4(0, 0.7, 0.6, 1) } };
+  const keyScene = new THREE.Scene(), keyCam = new THREE.Camera();
+  const keyMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: keyU, vertexShader: CANVAS_VERT, fragmentShader: KEY_FRAG, depthTest: false, depthWrite: false }));
+  keyMesh.frustumCulled = false; keyScene.add(keyMesh);
+  let keyI = 0, keyAt = -1, keyOver = null, keyJump = true;
+  const RELATIONS = { complement: 1, key: 2, earth: 3 };
+  function toneKey() {                               // after the picture: the ground for it
+    const fixed = Array.isArray(keyOver) ? keyOver : null;
+    const st = fixed ? null : keyOver ? { ...(style.tone || {}), ...keyOver } : style.tone;
+    keyU.uGround.value.setRGB(...(fixed || style.ground));
+    uniforms.uGlow.value = st ? st.glow ?? 0.5 : 1;
+    keyU.uTone.value.set(!st ? 0 : RELATIONS[st.relation] || 1, st?.value ?? 0.7, st?.chroma ?? 0.6,
+      keyJump ? 1 : 1 - Math.exp(-Math.max(0, clock - keyAt) / 0.8));
+    keyJump = false; keyAt = clock;
+    keyU.uPrev.value = keyRT[keyI].texture; keyI ^= 1;
+    const cur = renderer.getRenderTarget();
+    renderer.setRenderTarget(keyRT[keyI]); renderer.render(keyScene, keyCam); renderer.setRenderTarget(cur);
+    uniforms.uGroundTex.value = keyRT[keyI].texture;
+  }
+  uniforms.uGroundTex.value = keyRT[0].texture;
   // the air, if the scene has any to speak of (a studio doesn't)
   let airMesh = null;
   const airU = {
@@ -740,7 +811,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     stats.passes[0] = m.count; stats.total = stats.passes.reduce((a, b) => a + b, 0);
   }
   function setLook(st) {
-    canvasMat.uniforms.uGround.value.setRGB(...st.ground);
+    keyJump = true;
     uniforms.uGallery.value.set(...st.gallery).normalize();
     uniforms.uRelief.value = st.relief; uniforms.uFollow.value = st.follow; uniforms.uLean.value = st.lean ?? 0.8;
     const rf = st.refine || {}; uniforms.uRefine.value.set(rf.threshold ?? 0, rf.octaves ?? 1.5, rf.broaden ?? 0, rf.widest ?? 1);
@@ -754,6 +825,11 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     get style() { return style; },
     /** Where the eye is: the centre of interest on the canvas (NDC) and the reach of clear sight around it. */
     setGaze(cx, cy, rx = uniforms.uGaze.value.z, ry = uniforms.uGaze.value.w) { uniforms.uGaze.value.set(cx, cy, rx, ry); },
+    /**
+     * The ground: [r, g, b] (linear) to fix the canvas's colour; { relation, value, chroma, glow } to tone it
+     * for the picture otherwise than the style does; null for the style's own.
+     */
+    setGround(g) { keyOver = Array.isArray(g) ? [...g] : g ? { ...g } : null; keyJump = true; },
     /** A new style: every carrier is placed again. */
     setStyle(st) {
       style = st;
@@ -779,6 +855,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
       const bg = scene.background;
       renderer.setRenderTarget(ref); renderer.render(scene, camera);
       renderer.setRenderTarget(null);
+      toneKey();
       uniforms.uShow.value = Math.max(0, SHOW.indexOf(show));
       if (airMesh) {
         airU.uCamRot.value.setFromMatrix4(camera.matrixWorld);
@@ -791,6 +868,6 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
       renderer.shadowMap.autoUpdate = sm;
       scene.background = bg;
     },
-    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); if (airMesh) { scene.remove(airMesh); airMesh.material.dispose(); airMesh.geometry.dispose(); } for (const h of [...handles]) h.remove(true); if (block) block.geometry.dispose(); },
+    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); for (const r of keyRT) r.dispose(); keyMesh.material.dispose(); if (airMesh) { scene.remove(airMesh); airMesh.material.dispose(); airMesh.geometry.dispose(); } for (const h of [...handles]) h.remove(true); if (block) block.geometry.dispose(); },
   };
 }
