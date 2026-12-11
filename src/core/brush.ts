@@ -19,6 +19,9 @@
  *   sizeSpread     a mark's size within its pass, spread evenly in octaves (spreadArea: its mean area)
  *   refineKeep     a finer mark is painted only where a coarser one could not say what is there
  *   broadenBy      a broad mark grows where the picture is flat at its size
+ *   lostness       found where the eye is, lost toward the edges of vision and into the distance
+ *   viewContour    the stroke lies across the line of sight: flat on a receding plane, along a turning outline
+ *   focusContrast  contrast is pushed where the eye is
  *
  * Colours are linear light, as in ./optics.ts.
  */
@@ -176,4 +179,58 @@ export function refineKeep(err: number, threshold: number, u: number): number {
 export function broadenBy(err: number, threshold: number, broaden: number): number {
   if (threshold <= 0) return 1;
   return 1 + broaden * (1 - smoothstep(0.5 * threshold, 1.5 * threshold, err));
+}
+
+// ---- vision: where the eye is, edges are found; away from it, they are lost ----
+
+/**
+ * How lost a mark is (0 found … 1 lost), from where it sits in the field of
+ * vision and in depth. A painter keeps found edges and full contrast where the
+ * eye goes and lets them go elsewhere.
+ *   ndc       the mark's place on the canvas, −1 … 1
+ *   gaze      [cx, cy, rx, ry]: the centre of interest and the reach of clear
+ *             sight (an ellipse, in the same units). Inside it nothing is lost
+ *             by place; by 1.8× its reach, all of it is (× `field`).
+ *   depth     the mark's distance; `focus` the distance the eye is at.
+ *   far       [onset, full] in natural log of depth ÷ focus: past onset, distance
+ *             (the air between) loses it; at full, all of it.
+ *   near      the same for nearer than the focus (log of focus ÷ depth).
+ * Place and depth combine as independent losses: 1 − (1 − a)(1 − b).
+ */
+export function lostness(
+  ndc: [number, number], gaze: [number, number, number, number], depth: number, focus: number,
+  { field = 1, far = [1.6, 4.2] as [number, number], near = [0.7, 1.6] as [number, number] } = {},
+): number {
+  const ex = (ndc[0] - gaze[0]) / gaze[2], ey = (ndc[1] - gaze[1]) / gaze[3];
+  const place = clamp01(field) * smoothstep(1, 1.8, Math.hypot(ex, ey));
+  const lr = Math.log(Math.max(depth, 1e-6) / Math.max(focus, 1e-6));
+  const deep = Math.max(smoothstep(far[0], far[1], lr), smoothstep(near[0], near[1], -lr));
+  return 1 - (1 - place) * (1 - deep);
+}
+
+/**
+ * The way a stroke lies to describe its form, as seen: across the line of
+ * sight, along the surface (normal × view). On a receding plane (the ground)
+ * that lies flat across it; at a turning form it runs along the outline. The
+ * weight is how well it is defined: the sine of the angle between the normal
+ * and the eye (0 where the surface faces the eye square on, and any way will
+ * do). Returns [unit direction, weight].
+ */
+export function viewContour(normal: [number, number, number], view: [number, number, number]): [[number, number, number], number] {
+  const [nx, ny, nz] = normal, [vx, vy, vz] = view;
+  const nl = Math.hypot(nx, ny, nz) || 1, vl = Math.hypot(vx, vy, vz) || 1;
+  const c: [number, number, number] = [(ny * vz - nz * vy) / (nl * vl), (nz * vx - nx * vz) / (nl * vl), (nx * vy - ny * vx) / (nl * vl)];
+  const s = Math.hypot(...c);
+  if (s < 1e-9) return [[0, 0, 0], 0];
+  return [[c[0] / s, c[1] / s, c[2] / s], s];
+}
+
+/**
+ * Contrast where the eye is: the colour pushed away from its surround (`mean`,
+ * the picture a size coarser) by 1 + punch × (1 − lost), kept ≥ 0. Lost, it
+ * is the colour as it was.
+ */
+export function focusContrast(c: RGB, mean: RGB, punch: number, lost: number): RGB {
+  const k = 1 + punch * (1 - clamp01(lost));
+  return [0, 1, 2].map((i) => Math.max(0, mean[i] + (c[i] - mean[i]) * k)) as unknown as RGB;
 }

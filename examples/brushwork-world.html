@@ -22,7 +22,7 @@
       touch:  left half walks, right half looks
 
       ?style=oil        oil | divisionist | sketch
-      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size
+      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost
       &budget=1         marks × (0.4 suits a laptop without a graphics card)
       &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
   -->
@@ -441,8 +441,13 @@ function place() {
   sky.position.copy(camera.position);
   sun.position.set(me.x + SUN.x * 110, me.y + SUN.y * 110, me.z + SUN.z * 110); sun.target.position.set(me.x, me.y, me.z);
   brush.uniforms.uFocus.value = camera.position.distanceTo(wayfarer.position) + 0.5;
+  // the eye rests between the wayfarer and the way ahead: found there, lost toward the edges of sight
+  camera.updateMatrixWorld();
+  const g = gazeAt.set(me.x, me.y + 1.1, me.z).project(camera);
+  brush.setGaze(g.x * 0.6, 0.5 * g.y + 0.5 * 0.3, 0.52, 0.9);
   seen.set(me.x, me.y, me.z);
 }
+const gazeAt = new THREE.Vector3();
 function blocked(x, z) {
   if (Math.hypot(x, z) > WORLD_R) return true;
   if (Math.hypot(x - LAKE[0], z - LAKE[1]) < LAKE_R + 2 && height(x, z) < -0.9) return true;     // wade the shallows, not the lake

@@ -54,9 +54,9 @@ Fields are either **placed** (chosen once from the style and a seed) or **read**
 | **impasto** | placed, then read | paint thickness. *Fat over lean*: lights are thick, darks thin. Its relief is lit by the light on the canvas, a gallery light that is separate from the scene's |
 | **stipple** | placed | 0 a stroke … 1 a row of dabs |
 | **optical blend** | placed | the colour split from its neighbour's along a warm–cool axis (*optical pair*). The pair mixes back exactly, at the same value |
-| **edge control** | placed, then read | found to lost. Where the picture shows another surface, a found edge stops the mark and a lost one spills over. Nothing paints over what is in front of it |
+| **edge control** | placed, then read | found to lost. Where the picture shows another surface, a found edge stops the mark and a lost one spills over. Nothing paints over what is in front of it, unless both are far off and the mark is lost. *Vision* loses edges away from where the eye is (see below) |
 | **focus** | read | the lens's blur at the mark's depth: it widens the mark and loses its edge |
-| direction | read | the flow, turned to run along an edge where the picture has one (the isophote) |
+| direction | read | the flow, laid across the line of sight (flat on a receding plane, along a turning outline), then turned to run along an edge where the picture has one (the isophote) |
 
 ## The rules (`src/core/brush.ts`)
 
@@ -101,7 +101,42 @@ flow, jitter, and a mean and spread for every brush value. Three ship:
 
 In the demo, a slider scales each value on every mark live: size, opacity, tone,
 speed, texture, impasto, stipple, blend, edge, curve, the two gates,
-edge-following, aperture, relief, refine and broaden.
+edge-following, aperture, relief, refine, broaden, sight, punch and contour.
+
+### Vision: found where the eye is, lost elsewhere
+
+Edge control follows focus and the field of vision (`brush.ts`: `lostness`,
+`focusContrast`). Every mark works out how *lost* it is, from 0 (found) to 1:
+
+- **By place.** The gaze is a centre of interest and an ellipse of clear sight
+  around it (`vision.gaze`, moved with `setGaze`). Inside the ellipse nothing is
+  lost. By 1.8 times its reach, everything is.
+- **By depth.** Past the focus distance the air loses edges and contrast
+  (`vision.far`, in the log of depth ÷ focus: from 1.6, about 5×, to 4.2, about
+  65×). Too near is lost too.
+
+A lost mark:
+
+- reads the picture softer, so it says less and has less contrast;
+- has a softer edge, and spills over a silhouette;
+- gets no small brushes, because the refine threshold rises to 3×;
+- gets no drawing or accents, and carries thinner paint.
+
+Where two far surfaces meet, such as a hill against the mountains or the
+mountains against the sky, lost marks paint across the edge from both sides,
+so a far edge cannot read as near. A found mark gets contrast pushed from its
+surround (`punch`) and a refine threshold of 0.6×, so smaller brushes come in
+sooner.
+
+**The stroke lies the way the form goes** (`viewContour`): across the line of
+sight, along the surface (normal × view). On a receding plane, such as the
+ground, it lies flat across it and curves with the land. At a turning form it
+runs along the outline. Where a surface faces the eye square on, it keeps its
+placed flow. A style's `contour` sets how far strokes turn (oil and sketch
+0.85, divisionist 0.3). Each stroke wanders about ±20°, like a hand.
+
+`brushwork-world.html` sets the gaze each frame between the wayfarer and the
+way ahead, and the focus at the wayfarer. `&show=lost` maps it.
 
 ### The range of brushes
 
@@ -134,7 +169,7 @@ mark's width, from 2 px (dark blue) to 256 px (yellow).
 yellow (1). It shows what every mark is carrying:
 
 ```
-pass tone opacity speed texture impasto stipple blend edge contrast focus size
+pass tone opacity speed texture impasto stipple blend edge contrast focus size lost
 ```
 
 `&show=picture` shows the three.js render the marks read.

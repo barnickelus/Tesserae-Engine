@@ -54,7 +54,7 @@ const B = (o) => Object.assign({
 export const STYLES = {
   oil: {
     name: 'oil', ground: [0.22, 0.12, 0.06], relief: 1, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
-    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.6, widest: 0.07 },
+    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.6, widest: 0.07 }, contour: 0.85, punch: 0.35,
     passes: [
       P(0.09, 2.2, 1.6, 'any', 3.2, B({ speed: [0.75, 0.15], texture: [0.85, 0.1], impasto: [0.05, 0.05], edge: [0.6, 0.2], tone: [-0.45, 0.2], opacity: [0.85, 0.1], blend: [0.03, 0.03] })),
       P(0.022, 2.6, 2.0, 'fall', 0.45, B({ speed: [0.6, 0.2], texture: [0.7, 0.2], impasto: [0.25, 0.1], edge: [0.4, 0.15], tone: [-0.25, 0.15] })),
@@ -65,7 +65,7 @@ export const STYLES = {
   },
   divisionist: {
     name: 'divisionist', ground: [0.55, 0.5, 0.42], relief: 0.6, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 0.3,
-    ranges: [1.2, 1.0, 1.0, 0.8, 0.6], refine: { threshold: 0.04, octaves: 1.2, broaden: 0.3, widest: 0.05 },
+    ranges: [1.2, 1.0, 1.0, 0.8, 0.6], refine: { threshold: 0.04, octaves: 1.2, broaden: 0.3, widest: 0.05 }, contour: 0.3, punch: 0.25,
     passes: [
       P(0.07, 1.4, 1.4, 'any', 3.2, B({ speed: [0.4, 0.2], texture: [0.4, 0.2], impasto: [0.05, 0.05], edge: [0.5, 0.2], tone: [-0.2, 0.2], opacity: [0.7, 0.1], blend: [0.3, 0.1] })),
       P(0.02, 1.3, 1.6, 'contour', 3.2, B({ speed: [0.15, 0.1], texture: [0.3, 0.2], impasto: [0.35, 0.15], stipple: [0.85, 0.1], edge: [0.15, 0.1], blend: [0.75, 0.15] })),
@@ -76,7 +76,7 @@ export const STYLES = {
   },
   sketch: {
     name: 'sketch', ground: [0.62, 0.58, 0.5], relief: 0.35, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
-    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.4, widest: 0.06 },
+    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.4, widest: 0.06 }, contour: 0.85, punch: 0.3,
     passes: [
       P(0.11, 3.0, 0.9, 'any', 3.2, B({ speed: [0.9, 0.1], texture: [1, 0], impasto: [0, 0], edge: [0.7, 0.2], tone: [-0.3, 0.3], opacity: [0.45, 0.15], blend: [0, 0] })),
       P(0.03, 4.5, 1.1, 'fall', 0.3, B({ speed: [0.9, 0.1], texture: [0.95, 0.05], impasto: [0.08, 0.05], edge: [0.3, 0.1], opacity: [0.65, 0.15], blend: [0.05, 0.05] })),
@@ -248,6 +248,9 @@ uniform vec3 uK0;          // global scales: size, opacity, tone (stops)
 uniform vec4 uK1;          // speed, texture, impasto, stipple (scales)
 uniform vec4 uK2;          // blend, edge, curve, gate strength
 uniform vec4 uRefine;      // the range of brushes: threshold, octaves to the pass coarser, broaden, widest (share of the canvas height)
+uniform vec4 uGaze;        // the centre of interest (NDC) and the reach of clear sight (an ellipse, NDC)
+uniform vec4 uVision;      // how much the edge of sight loses, distance lost from … to (ln of depth ÷ focus), contrast where found
+uniform float uContour;    // how far strokes turn to lie across the line of sight (brush.ts viewContour)
 attribute vec4 aA, aN, aF, aB, aP, aT;
 varying vec2 vST;          // along (0 lands … 1 lifts), across (−0.65 … 0.65 of the width)
 varying vec3 vCol;
@@ -255,7 +258,7 @@ varying vec4 vB;           // width px, length px, speed, texture
 varying vec4 vP;           // impasto (after value), stipple, edge softness, seed
 varying vec4 vData;        // opacity (after value, gates, visibility), contrast, luminance, pass
 varying vec4 vRaw;         // for the data view: tone, blend, coc px, gate
-varying vec2 vZ;           // the mark's view depth (0: the canvas's), and how far it reaches in depth
+varying vec3 vZ;           // the mark's distance along its ray (0: the canvas's), how far it reaches in depth, how lost it is
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float lstar(float Y) { Y = max(Y, 0.0); return clamp((Y > 0.008856 ? 116.0 * pow(Y, 1.0 / 3.0) - 16.0 : 903.3 * Y) / 100.0, 0.0, 1.0); }
 vec3 chromaAxis(float th) {                          // brush.ts: luminance-free, unit
@@ -268,6 +271,7 @@ void main() {
   if (gate < -0.5) refineK = 1.0;
   bool screen = gate < -0.5;
   vec4 clip; vec2 dirPx; float wpx, lpx, depth, facing = 1.0;
+  vec3 nW = vec3(0.0, 0.0, 1.0), wpW = vec3(0.0);
   if (screen) {
     clip = vec4(aA.xy, 0.0, 1.0);
     dirPx = aF.xy;
@@ -278,7 +282,8 @@ void main() {
     vec4 vp = viewMatrix * wp;
     clip = projectionMatrix * vp;
     depth = -vp.z;
-    vec3 nW = normalize(mat3(modelMatrix) * aN.xyz);
+    wpW = wp.xyz;
+    nW = normalize(mat3(modelMatrix) * aN.xyz);
     facing = dot(nW, normalize(cameraPosition - wp.xyz));
     vec3 fW = normalize(mat3(modelMatrix) * aF.xyz);
     vec4 c2 = projectionMatrix * viewMatrix * vec4(wp.xyz + fW * aF.w * 0.5, 1.0);
@@ -295,8 +300,14 @@ void main() {
     vis = step(depth, zref + max(aB.x * 2.0, 0.004 * depth)) * smoothstep(-0.1, 0.15, facing);
     if (clip.w <= 0.0 || any(lessThan(uv, vec2(-0.05))) || any(greaterThan(uv, vec2(1.05)))) vis = 0.0;
   }
-  // read the picture, pre-filtered to the mark's size
-  float lod = log2(max(1.0, wpx * (gate > 0.5 && gate < 1.5 ? 0.35 : 0.6)));
+  // vision (brush.ts lostness): found where the eye is; lost toward the edges of sight, and into the distance
+  // (or too near), as the air and the eye lose them
+  float lostPlace = uVision.x * smoothstep(1.0, 1.8, length((ndc - uGaze.xy) / uGaze.zw));
+  float lr = screen ? 0.0 : log(max(depth, 1e-3) / max(uFocus, 1e-3));
+  float lostDeep = screen ? 0.0 : max(smoothstep(uVision.y, uVision.z, lr), smoothstep(0.7, 1.6, -lr));
+  float lost = 1.0 - (1.0 - lostPlace) * (1.0 - lostDeep);
+  // read the picture, pre-filtered to the mark's size; a lost mark reads it softer still (less said, less contrast)
+  float lod = log2(max(1.0, wpx * (gate > 0.5 && gate < 1.5 ? 0.35 : 0.6))) + lost;
   vec3 col = textureLod(uRef, uv, lod).rgb;
   float Y = lum(col);
   vec2 px = 1.0 / uRes, r = px * max(1.0, wpx * 0.75);
@@ -304,8 +315,25 @@ void main() {
   float ly = lum(textureLod(uRef, uv + vec2(0.0, r.y), lod).rgb) - lum(textureLod(uRef, uv - vec2(0.0, r.y), lod).rgb);
   vec2 g = vec2(lx, ly);
   float contrast = clamp(0.5 * length(g) / (Y + 0.03), 0.0, 1.0);
-  // which way it runs (brush.ts strokeAxis): the form's flow, turned along an edge
+  // which way it runs: the form's flow, laid across the line of sight (brush.ts viewContour: flat on a
+  // receding plane, along a turning outline), then turned along an edge in the picture (strokeAxis)
   vec2 D = normalize(dirPx);
+  if (!screen && uContour > 0.0) {
+    vec3 C = cross(nW, normalize(cameraPosition - wpW));
+    float sw = length(C);
+    if (sw > 1e-4) {
+      vec4 c3 = projectionMatrix * viewMatrix * vec4(wpW + C / sw * aF.w * 0.5, 1.0);
+      vec2 dc = (c3.xy / c3.w - clip.xy / clip.w) * uRes * 0.5;
+      if (dot(dc, dc) > 1e-6) {
+        dc = normalize(dc);
+        float j = (fract(seed * 13.7 + 0.17) - 0.5) * 0.7;            // the hand's wander, about ±20°
+        dc = vec2(cos(j) * dc.x - sin(j) * dc.y, sin(j) * dc.x + cos(j) * dc.y);
+        if (dot(dc, D) < 0.0) dc = -dc;
+        vec2 m = mix(D, dc, uContour * smoothstep(0.25, 0.85, sw));
+        D = length(m) > 1e-5 ? normalize(m) : dc;
+      }
+    }
+  }
   if (length(g) > 1e-6) {
     vec2 iso = normalize(vec2(-g.y, g.x));
     if (dot(iso, D) < 0.0) iso = -iso;
@@ -316,31 +344,36 @@ void main() {
   // the range of brushes (brush.ts refineKeep, broadenBy): how far the picture here, at this mark's size,
   // is from the picture a pass coarser. The finer passes paint only where that says something the bigger
   // brush could not; the broad ones grow where it doesn't.
+  // Where the eye is, smaller brushes come in sooner; where it isn't, they hardly come at all.
+  vec3 colC = textureLod(uRef, uv, lod + uRefine.y).rgb;
   if (uRefine.x > 0.0) {
-    vec3 colC = textureLod(uRef, uv, lod + uRefine.y).rgb;
     float err = max(length(col - colC) / (lum(colC) + 0.05), 0.6 * contrast);
+    float seen = mix(0.6, 3.0, lost);
     if (pass > 1.5 && pass < 3.5) {
-      float t = uRefine.x * refineK * (0.35 + 1.3 * fract(seed * 7.13 + 0.31));
+      float t = uRefine.x * refineK * seen * (0.35 + 1.3 * fract(seed * 7.13 + 0.31));
       vis *= smoothstep(0.7 * t, 1.3 * t, err);
     } else if (pass < 1.5) {
-      float t = max(uRefine.x * refineK, 1e-4);
+      float t = max(uRefine.x * refineK * seen, 1e-4);
       float b = 1.0 + uRefine.z * (1.0 - smoothstep(0.5 * t, 1.5 * t, err));
       b = min(b, max(1.0, uRefine.w * uRes.y / wpx));          // no wider than the widest brush on the canvas
       wpx *= b; lpx = min(lpx * mix(1.0, b, 0.6), max(lpx, 3.0 * uRefine.w * uRes.y));
     }
   }
-  // the passes that paint only where the picture asks
-  if (gate > 0.5 && gate < 1.5) vis *= mix(1.0, smoothstep(0.05, 0.18, contrast), uK2.w);          // detail: at edges
+  // contrast where the eye is (brush.ts focusContrast): the colour pushed from its surround
+  col = max(colC + (col - colC) * (1.0 + uVision.w * (1.0 - lost)), 0.0);
+  Y = lum(col);
+  // the passes that paint only where the picture asks; the drawing and the accents go where the eye is
+  if (gate > 0.5 && gate < 1.5) vis *= mix(1.0, smoothstep(0.05, 0.18, contrast), uK2.w) * (1.0 - 0.85 * lost);   // detail: at edges
   if (gate > 1.5) {                                                                                // accents: brighter than around
     float Ym = lum(textureLod(uRef, uv, lod + 2.0).rgb), Yf = lum(textureLod(uRef, vec2(0.5), 20.0).rgb);
-    vis *= mix(1.0, smoothstep(1.1, 1.5, Y / (Ym + 1e-4)) * smoothstep(2.0, 3.5, Y / (Yf + 1e-4)), uK2.w);
+    vis *= mix(1.0, smoothstep(1.1, 1.5, Y / (Ym + 1e-4)) * smoothstep(2.0, 3.5, Y / (Yf + 1e-4)), uK2.w) * (1.0 - lost);
   }
   // at an edge a painter shortens the stroke
   lpx *= mix(1.0, 0.6, smoothstep(0.1, 0.4, contrast));
   // focus: the lens's blur at this depth, in pixels
   float coc = screen ? 0.0 : uAperture * uFocalPx * abs(depth - uFocus) / max(depth * uFocus, 1e-3);
   wpx = max(wpx + 0.5 * coc, 1.5); lpx = max(lpx + 0.5 * coc, wpx);
-  float soft = clamp(max(min(clamp(aP.w * uK2.y, 0.0, 1.0), 0.08 + 8.0 / wpx), coc / wpx), 0.0, 1.0);   // edgeSoftness; a big brush keeps a firm edge
+  float soft = clamp(max(max(min(clamp(aP.w * uK2.y, 0.0, 1.0), 0.08 + 8.0 / wpx), coc / wpx), 0.6 * lost), 0.0, 1.0);   // edgeSoftness: a big brush keeps a firm edge, unless it is lost
   // value: fat over lean, lean darks
   float L = lstar(Y);
   float fat = 0.3 + 0.7 * smoothstep(0.25, 0.85, L);
@@ -363,11 +396,11 @@ void main() {
   vST = vec2(s, v);
   vCol = col;
   vB = vec4(wpx, lpx, clamp(aB.z * uK1.x, 0.0, 1.0), clamp(aB.w * uK1.y, 0.0, 1.0));
-  vP = vec4(clamp(aP.x * uK1.z, 0.0, 1.0) * fat, clamp(aP.y * uK1.w, 0.0, 1.0), soft, seed);
+  vP = vec4(clamp(aP.x * uK1.z, 0.0, 1.0) * fat * (1.0 - 0.6 * lost), clamp(aP.y * uK1.w, 0.0, 1.0), soft, seed);
   vData = vec4(opac, contrast, Y, pass);
   vRaw = vec4(aT.x + uK0.z, amt, coc, gate);
   float dist = screen ? 0.0 : length((viewMatrix * modelMatrix * vec4(aA.xyz, 1.0)).xyz);   // along its ray, not view depth
-  vZ = screen ? vec2(0.0) : vec2(dist, aF.w * uK0.x * 0.6 + 0.015 * dist);
+  vZ = screen ? vec3(0.0, 0.0, lost) : vec3(dist, aF.w * uK0.x * 0.6 + 0.015 * dist, lost);
 }`;
 
 const FRAG = /* glsl */`
@@ -383,7 +416,7 @@ uniform float uFade;       // this carrier's marks coming in or going (1: fully 
 varying vec2 vST;
 varying vec3 vCol;
 varying vec4 vB, vP, vData, vRaw;
-varying vec2 vZ;
+varying vec3 vZ;
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
 float vnoise(float x) { float i = floor(x), f = fract(x); return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)); }
 vec3 ramp(float t) {       // dark blue → teal → yellow
@@ -418,12 +451,14 @@ void main() {
   vec2 gh = vec2(dFdx(h), dFdy(h)) * uRelief * 6.0;
   float a = mask * vData.x * uFade;
   // edge control: where the picture shows another surface, a found edge stops the mark;
-  // a lost one lets it spill over (by its softness). Nothing paints over what is in front of it.
+  // a lost one lets it spill over (by its softness). Nothing paints over what is in front of it,
+  // unless both are far off and the mark is lost: then the edge between them goes too.
   if (vZ.x > 0.0) {
     vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
     float z = -perspectiveDepthToViewZ(texture(uDepth, gl_FragCoord.xy / uRes).r, uNear, uFar) * length(vec3(ndc / uProj, 1.0));
     float off = smoothstep(vZ.y, 2.0 * vZ.y, abs(z - vZ.x));
-    a *= z < vZ.x ? 1.0 - off : mix(1.0, 0.85 * smoothstep(0.15, 0.8, vP.z), off);
+    float allow = vZ.z * smoothstep(0.25, 0.6, z / vZ.x);
+    a *= z < vZ.x ? mix(1.0 - off, 1.0, 0.8 * allow) : mix(1.0, max(0.85 * smoothstep(0.15, 0.8, vP.z), vZ.z), off);
   }
   if (a < 0.004) discard;
   vec3 nrm = normalize(vec3(-gh, 1.0));
@@ -433,7 +468,8 @@ void main() {
   if (uShow > 0) {
     float t = uShow == 1 ? vData.w / 4.0 : uShow == 2 ? vRaw.x * 0.5 + 0.5 : uShow == 3 ? vData.x : uShow == 4 ? speed
             : uShow == 5 ? tex : uShow == 6 ? imp : uShow == 7 ? stip : uShow == 8 ? vRaw.y : uShow == 9 ? soft
-            : uShow == 10 ? vData.y : uShow == 11 ? vRaw.z / 20.0 : log2(wpx / 2.0) / 7.0;   // size: 2 … 256 px
+            : uShow == 10 ? vData.y : uShow == 11 ? vRaw.z / 20.0 : uShow == 12 ? log2(wpx / 2.0) / 7.0   // size: 2 … 256 px
+            : vZ.z;
     c = ramp(t) * shade;
     a = mask;
   }
@@ -443,7 +479,7 @@ void main() {
 }`;
 
 /** The data view: which value each mark shows as false colour. */
-export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size'];
+export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size', 'lost'];
 
 const CANVAS_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const CANVAS_FRAG = /* glsl */`
@@ -472,8 +508,14 @@ void main() {
  *   h.remove()                                 // fades out, then goes
  *
  * `carriers: [{ object, part }]` adds those at the start.
+ * `vision: { gaze: [cx, cy, rx, ry], field, far: [onset, full] }`: where the eye is (brush.ts lostness).
+ * Edges are found and contrast pushed inside the gaze ellipse at the focus distance; toward the edge of
+ * sight (by `field`) and into the distance (ln depth ÷ focus from onset to full) they are lost. Move the
+ * gaze with setGaze(cx, cy) as the subject moves. A style's `contour` lays strokes across the line of
+ * sight (brush.ts viewContour) and its `punch` is the contrast where the eye is.
  */
-export function createBrushwork(THREE, { renderer, scene, camera, carriers = [], style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7 }) {
+export function createBrushwork(THREE, { renderer, scene, camera, carriers = [], style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7,
+  vision = {} }) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const ref = new THREE.WebGLRenderTarget(size.x, size.y, {
     type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
@@ -487,6 +529,9 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uFocalPx: { value: 1 }, uFocus: { value: focus }, uAperture: { value: aperture }, uFollow: { value: style.follow }, uLean: { value: style.lean ?? 0.8 },
     uK0: { value: new THREE.Vector3(1, 1, 0) }, uK1: { value: new THREE.Vector4(1, 1, 1, 1) }, uK2: { value: new THREE.Vector4(1, 1, 1, 1) },
     uRefine: { value: new THREE.Vector4() },
+    uGaze: { value: new THREE.Vector4(...(vision.gaze || [0, 0.1, 0.55, 0.85])) },
+    uVision: { value: new THREE.Vector4(vision.field ?? 1, ...(vision.far || [1.6, 4.2]), 0) },
+    uContour: { value: 0 },
     uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 }, uFade: { value: 1 }, uProj: { value: new THREE.Vector2(1, 1) },
   };
   const material = new THREE.ShaderMaterial({
@@ -582,6 +627,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uniforms.uGallery.value.set(...st.gallery).normalize();
     uniforms.uRelief.value = st.relief; uniforms.uFollow.value = st.follow; uniforms.uLean.value = st.lean ?? 0.8;
     const rf = st.refine || {}; uniforms.uRefine.value.set(rf.threshold ?? 0, rf.octaves ?? 1.5, rf.broaden ?? 0, rf.widest ?? 1);
+    uniforms.uContour.value = st.contour ?? 0; uniforms.uVision.value.w = st.punch ?? 0;
   }
   buildBlock(style); setLook(style);
   for (const c of carriers) add(c.object, c.part, c.opts || c.part.loose || {});
@@ -589,6 +635,8 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
   return {
     uniforms, stats, ref, add,
     get style() { return style; },
+    /** Where the eye is: the centre of interest on the canvas (NDC) and the reach of clear sight around it. */
+    setGaze(cx, cy, rx = uniforms.uGaze.value.z, ry = uniforms.uGaze.value.w) { uniforms.uGaze.value.set(cx, cy, rx, ry); },
     /** A new style: every carrier is placed again. */
     setStyle(st) {
       style = st;

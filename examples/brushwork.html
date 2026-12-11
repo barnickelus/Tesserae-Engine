@@ -10,7 +10,7 @@
       ?model=models/empress.glb   any GLB (same origin)
       &style=oil                  oil | divisionist | sketch
       &show=paint                 paint | picture (the three.js render the marks read) | a mark's value as false
-                                  colour: pass tone opacity speed texture impasto stipple blend edge contrast focus size
+                                  colour: pass tone opacity speed texture impasto stipple blend edge contrast focus size lost
       &budget=1                   scales how many marks every pass lays
       &t=0                        the moment (seconds): the camera's orbit and the key light's swing
       &still                      no HUD, no animation (for screenshots; window.brushAt(t) sets the moment)
@@ -155,6 +155,7 @@ const knobs = [
   ['curve', U.uK2.value, 'z', 0, 3], ['gates', U.uK2.value, 'w', 0, 1], ['follow', U.uFollow, 'value', 0, 1],
   ['aperture', U.uAperture, 'value', 0, 0.03], ['relief', U.uRelief, 'value', 0, 3],
   ['refine', U.uRefine.value, 'x', 0, 0.4], ['broaden', U.uRefine.value, 'z', 0, 2],
+  ['sight', U.uVision.value, 'x', 0, 1], ['punch', U.uVision.value, 'w', 0, 1], ['contour', U.uContour, 'value', 0, 1],
 ];
 for (const [name, obj, f, lo, hi] of knobs) {
   const l = document.createElement('label');

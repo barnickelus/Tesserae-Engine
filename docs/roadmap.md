@@ -1179,6 +1179,10 @@
       finer passes paint only where the picture at their size says more than a
       pass coarser could (`refineKeep`); the masses broaden where it is flat.
       About six octaves of brush in one frame; `&show=size` maps it.
+- [x] **Vision**: edges found where the eye is and lost toward the edge of sight
+      and into the distance (`lostness`); contrast pushed in focus
+      (`focusContrast`); strokes laid across the line of sight (`viewContour`).
+      Far edges lose from both sides. `&show=lost` maps it.
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog

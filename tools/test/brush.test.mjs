@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { luminance } from '../../src/core/optics.ts';
 import {
   chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
-  sizeSpread, spreadArea, refineKeep, broadenBy,
+  sizeSpread, spreadArea, refineKeep, broadenBy, lostness, viewContour, focusContrast,
 } from '../../src/core/brush.ts';
 
 const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
@@ -126,4 +126,49 @@ test('a broad mark grows where flat, and stays its size where busy', () => {
   close(broadenBy(0, 0, 0.6), 1, 0);
   let prev = Infinity;
   for (let e = 0; e <= 0.5; e += 0.01) { const b = broadenBy(e, 0.12, 0.6); assert.ok(b <= prev + 1e-12 && b >= 1); prev = b; }
+});
+
+test('found where the eye is; lost toward the edge of vision and into the distance', () => {
+  const g = [0, -0.1, 0.5, 0.85];
+  close(lostness([0, -0.1], g, 6, 6), 0, 1e-12, 'at the gaze, at focus');
+  close(lostness([0.3, 0.4], g, 6, 6), 0, 1e-12, 'inside clear sight');
+  close(lostness([0.95, -0.1], g, 6, 6), 1, 1e-12, 'at 1.9× the reach');
+  // monotone outward, and in depth both ways
+  let prev = -1;
+  for (let x = 0; x <= 1; x += 0.05) { const l = lostness([x, -0.1], g, 6, 6); assert.ok(l >= prev - 1e-12); prev = l; }
+  prev = -1;
+  for (let d = 6; d < 1000; d *= 1.3) { const l = lostness([0, -0.1], g, d, 6); assert.ok(l >= prev - 1e-12); prev = l; }
+  assert.ok(lostness([0, -0.1], g, 500, 6) > 0.99, 'the far mountains are lost');
+  assert.ok(lostness([0, -0.1], g, 80, 6) < 0.5, 'the middle distance keeps something');
+  assert.ok(lostness([0, -0.1], g, 1.0, 6) > 0.99, 'too near is lost too');
+  // place and depth combine; neither can make it more found
+  const a = lostness([0.7, -0.1], g, 6, 6), b = lostness([0, -0.1], g, 60, 6), ab = lostness([0.7, -0.1], g, 60, 6);
+  close(ab, 1 - (1 - a) * (1 - b), 1e-12);
+  assert.ok(ab >= Math.max(a, b));
+  close(lostness([0.95, -0.1], g, 6, 6, { field: 0 }), 0, 1e-12, 'field 0: place loses nothing');
+});
+
+test('a stroke lies across the line of sight: flat on the ground, along an outline', () => {
+  // the ground, from any eye above it: the stroke is horizontal and across the view
+  for (const v of [[0, 0.3, 1], [1, 0.8, -0.2], [-0.4, 0.1, 0.9]]) {
+    const [d, w] = viewContour([0, 1, 0], v);
+    close(d[1], 0, 1e-12, 'flat');
+    close(d[0] * v[0] + d[2] * v[2], 0, 1e-12, 'across the view');
+    close(Math.hypot(...d), 1, 1e-12);
+    close(w, Math.sqrt(1 - (v[1] / Math.hypot(...v)) ** 2), 1e-12, 'sin of the angle');
+  }
+  // a column's side, seen from the side: along its height
+  const [d] = viewContour([1, 0, 0], [0, 0, 1]);
+  close(Math.abs(d[1]), 1, 1e-12);
+  // facing the eye square on: no way is better
+  const [d0, w0] = viewContour([0, 0, 1], [0, 0, 2]);
+  close(w0, 0, 1e-12); assert.deepEqual(d0, [0, 0, 0]);
+});
+
+test('contrast is pushed where the eye is, and left alone where it is lost', () => {
+  const c = [0.5, 0.3, 0.2], m = [0.3, 0.3, 0.3];
+  assert.deepEqual(focusContrast(c, m, 0.4, 1), c);
+  const f = focusContrast(c, m, 0.4, 0);
+  for (let i = 0; i < 3; i++) close(f[i] - m[i], 1.4 * (c[i] - m[i]), 1e-12);
+  for (const v of focusContrast([0.01, 0.9, 0.0], [0.5, 0.5, 0.5], 2, 0)) assert.ok(v >= 0);
 });
