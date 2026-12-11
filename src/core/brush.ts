@@ -16,6 +16,9 @@
  *   paintLoad      the paint left on the brush along the stroke (speed, bristles)
  *   edgeSoftness   how lost a mark's edge is: its own edge, and the lens's blur
  *   strokeAxis     the way a mark runs: the form's flow, turned to an edge in the picture
+ *   sizeSpread     a mark's size within its pass, spread evenly in octaves (spreadArea: its mean area)
+ *   refineKeep     a finer mark is painted only where a coarser one could not say what is there
+ *   broadenBy      a broad mark grows where the picture is flat at its size
  *
  * Colours are linear light, as in ./optics.ts.
  */
@@ -129,4 +132,48 @@ export function strokeAxis(form: [number, number], grad: [number, number], contr
   const x = f[0] + (iso[0] - f[0]) * w, y = f[1] + (iso[1] - f[1]) * w;
   const l = Math.hypot(x, y);
   return l < 1e-9 ? iso : [x / l, y / l];
+}
+
+// ---- the range of brushes: big where the picture is broad, small where it is busy ----
+
+/**
+ * A mark's size, as a multiple of its pass's size. `u` is uniform on [0, 1).
+ * Sizes are spread evenly in octaves over `range` (log₂ of largest ÷ smallest),
+ * centred on the pass's size: a painter picks up the next brush, not a size in
+ * between.
+ */
+export function sizeSpread(u: number, range: number): number {
+  return Math.pow(2, range * (clamp01(u) - 0.5));
+}
+
+/**
+ * The mean area of a mark under sizeSpread, as a multiple of the pass's size
+ * squared. A pass's count is divided by it, so a wider range keeps its coverage.
+ */
+export function spreadArea(range: number): number {
+  if (range < 1e-6) return 1;
+  return (Math.pow(2, range) - Math.pow(2, -range)) / (2 * range * Math.LN2);
+}
+
+/**
+ * How much of a finer mark is painted (0 … 1). A painter only goes back in with
+ * a smaller brush where the bigger one could not say what is there. `err` is how
+ * far the picture at the mark's size is from the picture a pass coarser (relative
+ * colour difference). Each mark has its own threshold, `threshold` × 0.35 … 1.65,
+ * from `u`, so the change from broad to busy is gradual rather than a line.
+ * A threshold of 0 paints every mark.
+ */
+export function refineKeep(err: number, threshold: number, u: number): number {
+  if (threshold <= 0) return 1;
+  const t = threshold * (0.35 + 1.3 * clamp01(u));
+  return smoothstep(0.7 * t, 1.3 * t, err);
+}
+
+/**
+ * How much a broad mark grows where the picture is flat at its size (≥ 1):
+ * up to 1 + `broaden` where `err` is well under `threshold`, 1 where it is over.
+ */
+export function broadenBy(err: number, threshold: number, broaden: number): number {
+  if (threshold <= 0) return 1;
+  return 1 + broaden * (1 - smoothstep(0.5 * threshold, 1.5 * threshold, err));
 }

@@ -38,6 +38,13 @@ export function mulberry32(a) {
 // down it; any: either), `turn` (radians of jitter on the flow), and each brush
 // value as [mean, spread]. `gate` on a pass paints it only where the picture asks:
 // 'edge' (detail) or 'light' (accents).
+// The style's `ranges` spread each pass's sizes over that many octaves (largest ÷
+// smallest = 2^range), and `refine` is where the smaller brushes go: a finer
+// pass (modelling, detail) paints only where the picture at its size differs
+// from the picture a pass coarser by more than `threshold` (each mark its own
+// share of it), and the masses broaden by up to `broaden` where it doesn't.
+// So flat light and open ground stay in big strokes, and the brushes get
+// smaller toward the edges, the features, the busy places.
 const P = (size, aspect, cover, flow, turn, brush, gate) => ({ size, aspect, cover, flow, turn, brush, gate });
 const B = (o) => Object.assign({
   curve: [0.15, 0.3], speed: [0.5, 0.25], texture: [0.5, 0.25], impasto: [0.4, 0.2], stipple: [0, 0],
@@ -47,6 +54,7 @@ const B = (o) => Object.assign({
 export const STYLES = {
   oil: {
     name: 'oil', ground: [0.22, 0.12, 0.06], relief: 1, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
+    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.6, widest: 0.07 },
     passes: [
       P(0.09, 2.2, 1.6, 'any', 3.2, B({ speed: [0.75, 0.15], texture: [0.85, 0.1], impasto: [0.05, 0.05], edge: [0.6, 0.2], tone: [-0.45, 0.2], opacity: [0.85, 0.1], blend: [0.03, 0.03] })),
       P(0.022, 2.6, 2.0, 'fall', 0.45, B({ speed: [0.6, 0.2], texture: [0.7, 0.2], impasto: [0.25, 0.1], edge: [0.4, 0.15], tone: [-0.25, 0.15] })),
@@ -57,9 +65,10 @@ export const STYLES = {
   },
   divisionist: {
     name: 'divisionist', ground: [0.55, 0.5, 0.42], relief: 0.6, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 0.3,
+    ranges: [1.2, 1.0, 1.0, 0.8, 0.6], refine: { threshold: 0.04, octaves: 1.2, broaden: 0.3, widest: 0.05 },
     passes: [
       P(0.07, 1.4, 1.4, 'any', 3.2, B({ speed: [0.4, 0.2], texture: [0.4, 0.2], impasto: [0.05, 0.05], edge: [0.5, 0.2], tone: [-0.2, 0.2], opacity: [0.7, 0.1], blend: [0.3, 0.1] })),
-      P(0.016, 1.3, 1.6, 'contour', 3.2, B({ speed: [0.15, 0.1], texture: [0.3, 0.2], impasto: [0.35, 0.15], stipple: [0.85, 0.1], edge: [0.15, 0.1], blend: [0.75, 0.15] })),
+      P(0.02, 1.3, 1.6, 'contour', 3.2, B({ speed: [0.15, 0.1], texture: [0.3, 0.2], impasto: [0.35, 0.15], stipple: [0.85, 0.1], edge: [0.15, 0.1], blend: [0.75, 0.15] })),
       P(0.009, 1.2, 1.8, 'contour', 3.2, B({ speed: [0.1, 0.1], texture: [0.3, 0.2], impasto: [0.45, 0.15], stipple: [1, 0], edge: [0.1, 0.05], blend: [0.9, 0.1] })),
       P(0.005, 1.1, 1.4, 'any', 3.2, B({ speed: [0.1, 0.1], impasto: [0.5, 0.15], stipple: [1, 0], edge: [0.08, 0.04], blend: [0.8, 0.1] }), 'edge'),
       P(0.0045, 1.0, 0.9, 'any', 3.2, B({ speed: [0.05, 0.05], impasto: [0.9, 0.1], stipple: [1, 0], edge: [0.1, 0.05], tone: [0.2, 0.1], blend: [0.5, 0.1] }), 'light'),
@@ -67,6 +76,7 @@ export const STYLES = {
   },
   sketch: {
     name: 'sketch', ground: [0.62, 0.58, 0.5], relief: 0.35, gallery: [-0.45, 0.55, 0.7], blendHue: -1.2, follow: 1,
+    ranges: [1.4, 1.2, 1.4, 1.2, 0.8], refine: { threshold: 0.05, octaves: 1.5, broaden: 0.4, widest: 0.06 },
     passes: [
       P(0.11, 3.0, 0.9, 'any', 3.2, B({ speed: [0.9, 0.1], texture: [1, 0], impasto: [0, 0], edge: [0.7, 0.2], tone: [-0.3, 0.3], opacity: [0.45, 0.15], blend: [0, 0] })),
       P(0.03, 4.5, 1.1, 'fall', 0.3, B({ speed: [0.9, 0.1], texture: [0.95, 0.05], impasto: [0.08, 0.05], edge: [0.3, 0.1], opacity: [0.65, 0.15], blend: [0.05, 0.05] })),
@@ -76,6 +86,9 @@ export const STYLES = {
     ],
   },
 };
+// brush.ts sizeSpread / spreadArea, inline (this file has no build step)
+const sizeSpread = (u, r) => 2 ** (r * (u - 0.5));
+const spreadArea = (r) => (r < 1e-6 ? 1 : (2 ** r - 2 ** -r) / (2 * r * Math.LN2));
 export const BRUSH_KEYS = ['curve', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'tone', 'opacity'];
 const GATE = { edge: 1, light: 2 };
 
@@ -90,6 +103,8 @@ const GATE = { edge: 1, light: 2 };
  *   flow     'fall' | 'contour' | 'any': overrides the pass's
  *   brush    { speed: [mean, spread], stipple: …, … }: the material's own brush (foliage dabs, water sweeps)
  *   field    (x, y, z) → [fx, fy, fz]: where the surface is flat, the way marks run (a flow field)
+ *   refine   × the style's refine threshold, 0 … 4 (0: the finer passes paint everywhere; ground you want
+ *            to keep busy near the eye takes less than 1)
  * Returns per part, per surface pass (1…4), the marks packed for the GPU.
  * `H` is the subject's height (mark sizes are a share of it); `budget` scales every pass's count, by making
  * its marks bigger (coverage stays).
@@ -122,7 +137,8 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
     // each part's marks: its own size (a loose background paints bigger) and count
     const ws = O.map((o) => pass.size * H * (o.scale ?? 1) / Math.sqrt(budget * (o.budget ?? 1)));   // a smaller budget: fewer, bigger marks
     const asp = O.map((o) => pass.aspect * (o.stretch ?? 1)), cov = O.map((o) => pass.cover * (o.cover ?? 1));
-    const want = O.map((o, i) => (L > (o.last ?? 4) || L < (o.first ?? 1)) ? 0 : cov[i] * tris[i].total / (ws[i] * ws[i] * asp[i]));
+    const range = style.ranges ? style.ranges[L] : 0.6, area = spreadArea(range);     // a wide range: fewer marks, of every size
+    const want = O.map((o, i) => (L > (o.last ?? 4) || L < (o.first ?? 1)) ? 0 : cov[i] * tris[i].total / (ws[i] * ws[i] * asp[i] * area));
     const sum = want.reduce((a, b) => a + b, 0);
     if (!sum) return;
     const target = Math.min(maxPerPass, Math.round(sum));
@@ -180,10 +196,10 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
       f = [f[0] * Math.cos(ang) + g[0] * Math.sin(ang), f[1] * Math.cos(ang) + g[1] * Math.sin(ang), f[2] * Math.cos(ang) + g[2] * Math.sin(ang)];
       const own = O[pi].brush;
       const j = (k) => { const [m, s] = (own && own[k]) || pass.brush[k]; return m + (rand() * 2 - 1) * s; };
-      const sz = 0.75 + 0.5 * rand();
+      const sz = sizeSpread(rand(), range);
       const sd = rand(), sign = rand() < 0.5 ? -1 : 1;
       const o = bufs[pi];
-      o.A.push(cp[0], cp[1], cp[2], L);
+      o.A.push(cp[0], cp[1], cp[2], L + Math.min(3.9, Math.max(0, O[pi].refine ?? 1)) / 10);   // pass, and its refine × in tenths
       o.N.push(cn[0], cn[1], cn[2], sd);
       o.F.push(f[0], f[1], f[2], len * sz * (0.8 + 0.4 * rand()));
       o.Bb.push(w * sz, j('curve') * (rand() < 0.5 ? -1 : 1), clamp01(j('speed')), clamp01(j('texture')));
@@ -202,13 +218,14 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
 export function blockInMarks(style, aspect, { seed = 11, budget = 1 } = {}) {
   const pass = style.passes[0], rand = mulberry32(seed);
   const w = pass.size, len = w * pass.aspect;                       // shares of the canvas height
-  const n = Math.round(budget * pass.cover * aspect / (w * len));
+  const range = style.ranges ? style.ranges[0] : 0.6;
+  const n = Math.round(budget * pass.cover * aspect / (w * len * spreadArea(range)));
   const A = [], N = [], F = [], Bb = [], Pp = [], T = [];
   const j = (k) => { const [m, s] = pass.brush[k]; return m + (rand() * 2 - 1) * s; };
   const cols = Math.ceil(Math.sqrt(n * aspect)), rows = Math.ceil(n / cols);
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const x = ((c + rand()) / cols) * 2 - 1, y = ((r + rand()) / rows) * 2 - 1;
-    const a = (rand() - 0.5) * pass.turn, sz = 0.75 + 0.5 * rand();
+    const a = (rand() - 0.5) * pass.turn, sz = sizeSpread(rand(), range);
     A.push(x, y, 0, 0); N.push(0, 0, 1, rand());
     F.push(Math.cos(a), Math.sin(a), 0, len * sz);
     Bb.push(w * sz, j('curve'), clamp01(j('speed')), clamp01(j('texture')));
@@ -220,7 +237,7 @@ export function blockInMarks(style, aspect, { seed = 11, budget = 1 } = {}) {
 
 // ---- the shaders ----------------------------------------------------------
 // Instance layout (6 × vec4): see docs/brush-mark.md.
-//   aA anchor.xyz, pass   aN normal.xyz, seed   aF flow.xyz, length
+//   aA anchor.xyz, pass + refine/10   aN normal.xyz, seed   aF flow.xyz, length
 //   aB width, curve, speed, texture   aP impasto, stipple, ±blend, edge   aT tone, opacity, hue, gate (−1 screen)
 const VERT = /* glsl */`
 #include <packing>
@@ -230,6 +247,7 @@ uniform float uNear, uFar, uFocalPx, uFocus, uAperture, uFollow, uLean;
 uniform vec3 uK0;          // global scales: size, opacity, tone (stops)
 uniform vec4 uK1;          // speed, texture, impasto, stipple (scales)
 uniform vec4 uK2;          // blend, edge, curve, gate strength
+uniform vec4 uRefine;      // the range of brushes: threshold, octaves to the pass coarser, broaden, widest (share of the canvas height)
 attribute vec4 aA, aN, aF, aB, aP, aT;
 varying vec2 vST;          // along (0 lands … 1 lifts), across (−0.65 … 0.65 of the width)
 varying vec3 vCol;
@@ -246,7 +264,8 @@ vec3 chromaAxis(float th) {                          // brush.ts: luminance-free
   return normalize(cos(th) * RG + sin(th) * BY);
 }
 void main() {
-  float pass = aA.w, seed = aN.w, gate = aT.w;
+  float pass = floor(aA.w + 1e-3), refineK = (aA.w - pass) * 10.0, seed = aN.w, gate = aT.w;
+  if (gate < -0.5) refineK = 1.0;
   bool screen = gate < -0.5;
   vec4 clip; vec2 dirPx; float wpx, lpx, depth, facing = 1.0;
   if (screen) {
@@ -294,6 +313,22 @@ void main() {
     vec2 m = mix(D, iso, w);
     D = length(m) > 1e-5 ? normalize(m) : iso;
   }
+  // the range of brushes (brush.ts refineKeep, broadenBy): how far the picture here, at this mark's size,
+  // is from the picture a pass coarser. The finer passes paint only where that says something the bigger
+  // brush could not; the broad ones grow where it doesn't.
+  if (uRefine.x > 0.0) {
+    vec3 colC = textureLod(uRef, uv, lod + uRefine.y).rgb;
+    float err = max(length(col - colC) / (lum(colC) + 0.05), 0.6 * contrast);
+    if (pass > 1.5 && pass < 3.5) {
+      float t = uRefine.x * refineK * (0.35 + 1.3 * fract(seed * 7.13 + 0.31));
+      vis *= smoothstep(0.7 * t, 1.3 * t, err);
+    } else if (pass < 1.5) {
+      float t = max(uRefine.x * refineK, 1e-4);
+      float b = 1.0 + uRefine.z * (1.0 - smoothstep(0.5 * t, 1.5 * t, err));
+      b = min(b, max(1.0, uRefine.w * uRes.y / wpx));          // no wider than the widest brush on the canvas
+      wpx *= b; lpx = min(lpx * mix(1.0, b, 0.6), max(lpx, 3.0 * uRefine.w * uRes.y));
+    }
+  }
   // the passes that paint only where the picture asks
   if (gate > 0.5 && gate < 1.5) vis *= mix(1.0, smoothstep(0.05, 0.18, contrast), uK2.w);          // detail: at edges
   if (gate > 1.5) {                                                                                // accents: brighter than around
@@ -305,7 +340,7 @@ void main() {
   // focus: the lens's blur at this depth, in pixels
   float coc = screen ? 0.0 : uAperture * uFocalPx * abs(depth - uFocus) / max(depth * uFocus, 1e-3);
   wpx = max(wpx + 0.5 * coc, 1.5); lpx = max(lpx + 0.5 * coc, wpx);
-  float soft = clamp(max(clamp(aP.w * uK2.y, 0.0, 1.0), coc / wpx), 0.0, 1.0);          // edgeSoftness
+  float soft = clamp(max(min(clamp(aP.w * uK2.y, 0.0, 1.0), 0.08 + 8.0 / wpx), coc / wpx), 0.0, 1.0);   // edgeSoftness; a big brush keeps a firm edge
   // value: fat over lean, lean darks
   float L = lstar(Y);
   float fat = 0.3 + 0.7 * smoothstep(0.25, 0.85, L);
@@ -398,7 +433,7 @@ void main() {
   if (uShow > 0) {
     float t = uShow == 1 ? vData.w / 4.0 : uShow == 2 ? vRaw.x * 0.5 + 0.5 : uShow == 3 ? vData.x : uShow == 4 ? speed
             : uShow == 5 ? tex : uShow == 6 ? imp : uShow == 7 ? stip : uShow == 8 ? vRaw.y : uShow == 9 ? soft
-            : uShow == 10 ? vData.y : vRaw.z / 20.0;
+            : uShow == 10 ? vData.y : uShow == 11 ? vRaw.z / 20.0 : log2(wpx / 2.0) / 7.0;   // size: 2 … 256 px
     c = ramp(t) * shade;
     a = mask;
   }
@@ -408,7 +443,7 @@ void main() {
 }`;
 
 /** The data view: which value each mark shows as false colour. */
-export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus'];
+export const SHOW = ['paint', 'pass', 'tone', 'opacity', 'speed', 'texture', 'impasto', 'stipple', 'blend', 'edge', 'contrast', 'focus', 'size'];
 
 const CANVAS_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const CANVAS_FRAG = /* glsl */`
@@ -451,6 +486,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uRes: { value: size.clone() }, uNear: { value: camera.near }, uFar: { value: camera.far },
     uFocalPx: { value: 1 }, uFocus: { value: focus }, uAperture: { value: aperture }, uFollow: { value: style.follow }, uLean: { value: style.lean ?? 0.8 },
     uK0: { value: new THREE.Vector3(1, 1, 0) }, uK1: { value: new THREE.Vector4(1, 1, 1, 1) }, uK2: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uRefine: { value: new THREE.Vector4() },
     uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 }, uFade: { value: 1 }, uProj: { value: new THREE.Vector2(1, 1) },
   };
   const material = new THREE.ShaderMaterial({
@@ -545,6 +581,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     canvasMat.uniforms.uGround.value.setRGB(...st.ground);
     uniforms.uGallery.value.set(...st.gallery).normalize();
     uniforms.uRelief.value = st.relief; uniforms.uFollow.value = st.follow; uniforms.uLean.value = st.lean ?? 0.8;
+    const rf = st.refine || {}; uniforms.uRefine.value.set(rf.threshold ?? 0, rf.octaves ?? 1.5, rf.broaden ?? 0, rf.widest ?? 1);
   }
   buildBlock(style); setLook(style);
   for (const c of carriers) add(c.object, c.part, c.opts || c.part.loose || {});

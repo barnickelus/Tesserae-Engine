@@ -1175,7 +1175,11 @@
       placements, cross-fades and a budget that trades count for size.
       **brushwork-world.html**: a seeded valley and a playable wayfarer (walk,
       run, jump, lantern), with marks streamed by distance.
-- [ ] Tess scenes in Cycles' light (`--engine brush`), importance-sized marks.
+- [x] **The range of brushes**: sizes spread over octaves within each pass; the
+      finer passes paint only where the picture at their size says more than a
+      pass coarser could (`refineKeep`); the masses broaden where it is flat.
+      About six octaves of brush in one frame; `&show=size` maps it.
+- [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog
 

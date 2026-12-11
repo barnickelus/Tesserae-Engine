@@ -45,7 +45,7 @@ Fields are either **placed** (chosen once from the style and a seed) or **read**
 |---|---|---|
 | anchor, normal | placed | the point it is held to; it rides with its object |
 | flow | placed | the way the form runs there: *fall* (down the form) or *contour* (round it), turned by a jitter |
-| length, width, curve | placed | the stroke's size and bend; on screen they scale with distance |
+| length, width, curve | placed, then read | the stroke's size and bend; on screen they scale with distance. Sizes spread over octaves within a pass, and the masses broaden where the picture is flat (see *The range of brushes*) |
 | **colour** | read | the picture under the mark, pre-filtered to the mark's size (a mipmap level). The drawing pass reads sharper |
 | **tone** | placed | a value shift in stops: the block-in sits low, accents high |
 | **opacity** | placed, then read | glaze to opaque. *Lean darks*: in the masses and modelling, darks are laid thin |
@@ -101,7 +101,32 @@ flow, jitter, and a mean and spread for every brush value. Three ship:
 
 In the demo, a slider scales each value on every mark live: size, opacity, tone,
 speed, texture, impasto, stipple, blend, edge, curve, the two gates,
-edge-following, aperture and relief.
+edge-following, aperture, relief, refine and broaden.
+
+### The range of brushes
+
+A painter works from big brushes to small ones, and only goes back in with a
+smaller brush where the bigger one could not say what is there. The marks do
+the same (`brush.ts`: `sizeSpread`, `spreadArea`, `refineKeep`, `broadenBy`):
+
+- **Each pass spreads its sizes** evenly in octaves over the style's
+  `ranges[pass]` (largest ÷ smallest = 2^range), centred on the pass's size.
+  The count is divided by the spread's mean area, so coverage stays.
+- **The finer passes refine.** Every frame, a modelling or drawing mark compares
+  the picture at its own size with the picture a pass coarser (`refine.octaves`
+  up the mip chain). It is painted only where the difference is over
+  `refine.threshold`. Each mark has its own share of that threshold, 0.35 to
+  1.65 of it, so the change from broad to busy is gradual.
+- **The masses broaden** by up to `refine.broaden` where the picture is flat at
+  their size, but never wider than `refine.widest` (a share of the canvas
+  height) or longer than three times that.
+- A big brush keeps a firm edge: softness is a share of the width only up to
+  about eight pixels, unless the lens blurs it.
+
+So flat light, open ground and sky stay in broad strokes, and the brushes get
+smaller towards edges, features and busy places. In oil, sizes run from about
+2 px to about 50 px at 720 p, about six octaves. `&show=size` maps every
+mark's width, from 2 px (dark blue) to 256 px (yellow).
 
 ## Seeing the data
 
@@ -109,7 +134,7 @@ edge-following, aperture and relief.
 yellow (1). It shows what every mark is carrying:
 
 ```
-pass tone opacity speed texture impasto stipple blend edge contrast focus
+pass tone opacity speed texture impasto stipple blend edge contrast focus size
 ```
 
 `&show=picture` shows the three.js render the marks read.
@@ -135,6 +160,7 @@ Each carrier is painted on its own terms against the style:
 | `flow` | `fall`, `contour` or `any`, overriding the pass |
 | `brush` | the material's own brush: any brush value as `[mean, spread]` |
 | `field` | on flat ground, the way marks run (a flow field: wind in the grass) |
+| `refine` | × the style's refine threshold, 0 to 4. 0 paints the finer passes everywhere; below 1 keeps ground near the eye busy |
 | `key` | carriers with the same key share one placement (twenty trees of one kind are placed once) |
 | `fade` | seconds to cross-fade in and out |
 

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { luminance } from '../../src/core/optics.ts';
 import {
   chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
+  sizeSpread, spreadArea, refineKeep, broadenBy,
 } from '../../src/core/brush.ts';
 
 const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
@@ -83,4 +84,46 @@ test('stroke axis: follows the form on flats, turns along an edge, keeps its sen
   close(edge[0], iso[0], 1e-9, 'runs along the isophote'); close(edge[1], iso[1], 1e-9);
   const back = strokeAxis([-1, 0], [0.2, 1], 0.9);
   assert.ok(back[0] < 0, 'keeps the form’s sense');
+});
+
+test('sizes spread evenly in octaves over the range, centred on the pass', () => {
+  for (const r of [0, 0.5, 1.6, 3]) {
+    close(sizeSpread(0, r), 2 ** (-r / 2), 1e-12); close(sizeSpread(1, r), 2 ** (r / 2), 1e-12); close(sizeSpread(0.5, r), 1, 1e-12);
+    let prev = 0;
+    for (let u = 0; u <= 1; u += 0.05) { const m = sizeSpread(u, r); assert.ok(m >= prev - 1e-12); prev = m; }
+    // equal steps in u are equal steps in octaves
+    close(Math.log2(sizeSpread(0.3, r)) - Math.log2(sizeSpread(0.1, r)), Math.log2(sizeSpread(0.9, r)) - Math.log2(sizeSpread(0.7, r)), 1e-12);
+  }
+});
+
+test('spreadArea is the mean area of the spread, so coverage holds at any range', () => {
+  for (const r of [0, 0.4, 1.6, 3]) {
+    let s = 0; const n = 100000;
+    for (let i = 0; i < n; i++) s += sizeSpread((i + 0.5) / n, r) ** 2;
+    close(s / n, spreadArea(r), 1e-6, `r=${r}`);
+  }
+  close(spreadArea(0), 1, 0);
+  assert.ok(spreadArea(2) > spreadArea(1));
+});
+
+test('a finer mark is painted where the coarser could not say enough, and not where it could', () => {
+  for (const u of [0, 0.3, 0.7, 0.999]) {
+    close(refineKeep(0, 0.12, u), 0, 0, 'flat: none');
+    close(refineKeep(1, 0.12, u), 1, 0, 'busy: all');
+    let prev = -1;
+    for (let e = 0; e <= 0.5; e += 0.01) { const k = refineKeep(e, 0.12, u); assert.ok(k >= prev && k >= 0 && k <= 1); prev = k; }
+  }
+  // the marks' thresholds differ, so part-way, part of them are painted
+  const share = (e) => { let s = 0; for (let i = 0; i < 1000; i++) s += refineKeep(e, 0.12, (i + 0.5) / 1000); return s / 1000; };
+  assert.ok(share(0.12) > 0.3 && share(0.12) < 0.7, `${share(0.12)}`);
+  assert.ok(share(0.06) < share(0.12) && share(0.12) < share(0.2));
+  close(refineKeep(0, 0, 0.5), 1, 0, 'threshold 0: every mark');
+});
+
+test('a broad mark grows where flat, and stays its size where busy', () => {
+  close(broadenBy(0, 0.12, 0.6), 1.6, 1e-12);
+  close(broadenBy(1, 0.12, 0.6), 1, 1e-12);
+  close(broadenBy(0, 0, 0.6), 1, 0);
+  let prev = Infinity;
+  for (let e = 0; e <= 0.5; e += 0.01) { const b = broadenBy(e, 0.12, 0.6); assert.ok(b <= prev + 1e-12 && b >= 1); prev = b; }
 });
