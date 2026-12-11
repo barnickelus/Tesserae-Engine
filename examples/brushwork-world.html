@@ -39,7 +39,9 @@
       &budget=1         marks × (0.4 suits a laptop without a graphics card; phones and tablets start at 0.6)
       &view=first       first person (default: third)
       &res=auto         the canvas's resolution follows the frame rate (auto), or a fixed pixel ratio
-      &ground=complement  the canvas toned for the picture: complement | key | earth (hues in the earths), or untoned
+      &ground=sky       the canvas toned for the picture: sky (a bright orange, the sky's complement, under a sky
+                        scumbled thin: they mix in the eye) | complement | key | earth (hues in the earths) | untoned
+      &scumble=0.65     how thin the sky is painted over the sky ground (0 … 1)
       &time=dusk        dawn | day | dusk | night
       &weather=clear    clear | cloudy | rain | fog | snow
       &coat=teal        the wayfarer's coat: teal | rust | ochre | plum | moss | slate (each with its own scarf)
@@ -169,7 +171,7 @@ let style = STYLES[q.get('style')] || STYLES.oil;
 const AIR = q.get('air') === '0' ? null : {                          // the air: molecules, water, dust (brush.ts airShares)
   visibility: +(q.get('visibility') || 220), humidity: +(q.get('humidity') || 0.5), dust: +(q.get('dust') || 0.25), sun: SUN.toArray(),
 };
-const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015), air: AIR });
+const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015), air: AIR, sky: 476 });   // sky: the dome, 480 m round the eye
 // the time of day and the weather: sun or moon, sky, haze, light, rain or snow (lib/world-weather.js)
 const TIME = TIME_NAMES.includes(q.get('time')) ? q.get('time') : 'dusk', WEATHER = WEATHER_NAMES.includes(q.get('weather')) ? q.get('weather') : 'clear';
 const wx = createWeather(THREE, { renderer, scene, camera, brush, sun, hemi, sunDir: SUN, time: TIME, weather: WEATHER, rand: mulberry32(31) });
@@ -529,15 +531,17 @@ $('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(st
 $('show').onchange = (e) => { show = e.target.value; };
 // the ground: toned for the picture (its hue the complement's, the picture's own, or a warm earth,
 // always in the earths), or the canvas as the style has it
-const GROUNDS = { complement: { relation: 'complement' }, key: { relation: 'key' }, earth: { relation: 'earth' }, untoned: 'untoned' };
+// sky: a bright orange under the sky, its complement, with the sky scumbled thin over it to mix with it in the eye
+const SCUMBLE = +(q.get('scumble') ?? 0.65);
+const GROUNDS = { sky: { relation: 'sky', value: 0.95, chroma: 1.1, glow: 0.5, scumble: SCUMBLE }, complement: { relation: 'complement' }, key: { relation: 'key' }, earth: { relation: 'earth' }, untoned: 'untoned' };
 function setGround(k) {
-  const g = GROUNDS[k] ? k : 'complement';
+  const g = GROUNDS[k] ? k : 'sky';
   brush.setGround(g === 'untoned' ? style.ground : style.tone ? GROUNDS[g] : null);
   $('ground').value = g;
 }
-for (const k of Object.keys(GROUNDS)) $('ground').add(new Option(k === 'untoned' ? 'ground: as it comes' : `ground: ${k}`, k));
+for (const k of Object.keys(GROUNDS)) $('ground').add(new Option(k === 'untoned' ? 'ground: as it comes' : k === 'sky' ? 'ground: orange under the sky' : `ground: ${k}`, k));
 $('ground').onchange = (e) => setGround(e.target.value);
-setGround(q.get('ground') || 'complement');
+setGround(q.get('ground') || 'sky');
 $('view').onclick = () => setView(view === 'first' ? 'third' : 'first');
 for (const k of TIME_NAMES) $('time').add(new Option(k, k, false, k === wx.time));
 for (const k of WEATHER_NAMES) $('weather').add(new Option(k, k, false, k === wx.weather));

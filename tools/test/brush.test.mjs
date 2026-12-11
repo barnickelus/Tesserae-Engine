@@ -7,7 +7,7 @@ import {
   chromaAxis, opticalPair, lightness, fatOverLean, leanDarks, paintLoad, edgeSoftness, strokeAxis,
   sizeSpread, spreadArea, refineKeep, broadenBy, lostness, viewContour, focusContrast,
   rayleighPhase, henyeyGreenstein, airShares, airOffsets, airColumn, AIR_TINTS,
-  luminanceOf, hueOf, toneGround, overGround, EARTH, EARTH_HUES, earthHue,
+  luminanceOf, hueOf, toneGround, overGround, EARTH, EARTH_HUES, GLOW_HUES, earthHue,
 } from '../../src/core/brush.ts';
 
 const close = (a, b, eps = 1e-9, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} vs ${b}`);
@@ -292,3 +292,21 @@ test('a ground\'s chroma is relative to its value, as far as gamut allows', () =
   close(hueOf(toneGround(scenes.day, { chroma: 0.4 })).chroma, 0.4, 1e-9, 'in gamut: as asked');
 });
 
+
+test('a ground under a sky: the sky\'s complement, a bright red-orange, mixing back to a warm grey-blue', () => {
+  const skies = { blue: [0.32, 0.45, 0.75], dusk: [0.55, 0.45, 0.55], violet: [0.4, 0.35, 0.7], cyan: [0.3, 0.55, 0.65] };
+  for (const [name, sky] of Object.entries(skies)) {
+    const g = toneGround(sky, { relation: 'complement', value: 0.95, chroma: 1.1, hues: GLOW_HUES }), h = hueOf(g);
+    assert.ok(h.theta >= GLOW_HUES[0][0] - 1e-9 && h.theta <= GLOW_HUES[0][1] + 1e-9, `${name}: red to orange (${h.theta})`);
+    assert.ok(g[0] > g[1] && g[1] > g[2], `${name}: an orange, red over yellow over blue (${g})`);
+    assert.ok(h.chroma > 0.8, `${name}: bright (${h.chroma})`);
+    close(lightness(luminance(g)), 0.95 * lightness(luminance(sky)), 1e-9, `${name}: just under the sky's value`);
+    // seen together, a little orange through the blue: the mix greys the blue toward warm, keeping its value
+    const mix = sky.map((v, i) => 0.8 * v + 0.2 * g[i]);
+    if (name !== 'dusk') assert.ok(hueOf(mix).chroma < hueOf(sky).chroma, `${name}: the mix is quieter than the sky alone`);
+    assert.ok(Math.abs(lightness(luminance(mix)) - lightness(luminance(sky))) < 0.02, `${name}: and as light`);
+  }
+  // a sky that leans cyan gets the redder ground (cyan's complement is red)
+  const th = (sky) => hueOf(toneGround(sky, { value: 0.95, chroma: 1.1, hues: GLOW_HUES })).theta;
+  assert.ok(th(skies.cyan) > th(skies.violet), 'cyan sky: the redder ground');
+});

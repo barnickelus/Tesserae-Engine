@@ -1198,6 +1198,10 @@
       key, its hue in relation to the picture's and limited to the earths
       (`toneGround`). It is eased as the picture changes. The block-in is mixed
       to read right over it (`overGround`). `&show=ground` maps where it shows.
+- [x] **An orange ground under the sky**, for an optical blend: the sky's
+      complement in red to orange (`GLOW_HUES`), bright, with the sky
+      scumbled thin over it so the two mix in the eye (`relation: 'sky'`,
+      `scumble`, `createBrushwork({ sky })`).
 - [x] **The wayfarer** (`lib/wayfarer.js`): a fuller figure (lathe coat in
       swinging panels, face, hat with a feather, bedroll, boots, caged
       lantern); planted feet by two-bone IK, on slopes too; cloth on springs;

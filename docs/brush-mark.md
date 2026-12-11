@@ -69,7 +69,7 @@ Fields are either **placed** (chosen once from the style and a seed) or **read**
 | `paintLoad(s, speed, texture)` | paint left on the brush along the stroke | a slow stroke stays loaded; a fast, coarse one runs dry at its tail; monotone |
 | `edgeSoftness(edge, coc, width)` | the larger of the brush's edge and the lens's blur ÷ width | the lens takes edges the brush cut |
 | `strokeAxis(form, grad, contrast)` | the form's flow, turned toward the isophote as contrast rises | follows form on flats, the edge at edges, never flips sense |
-| `toneGround(mean, {relation, value, chroma})` | the toned ground for a picture: value × its L*, hue opposite / with / earth, in the earths' hues, chroma relative to value | at the value asked and in gamut; complement, key and earth hold; the nearest earth hue; a nocturne gets a dark ground |
+| `toneGround(mean, {relation, value, chroma, hues})` | the toned ground for a picture: value × its L*, hue opposite / with / earth, in the earths' hues (or `GLOW_HUES`, red to orange, under a sky), chroma relative to value | at the value asked and in gamut; complement, key and earth hold; the nearest earth hue; a nocturne gets a dark ground; under a blue, violet or cyan sky a bright red-orange that quiets the blue it mixes with, at its value |
 | `overGround(colour, ground, opacity, glow)` | thin paint mixed to read as the colour meant over the ground, save the glow | opacity·paint + (1 − opacity)·ground = the colour meant; never below black |
 
 The vertex and fragment shaders in `brush-kit.js` run the same arithmetic per
@@ -152,7 +152,29 @@ than for what it is where it does.
   ground, is mixed so that over it it reads as the colour meant (`overGround`),
   save `glow`: oil lets half the ground's warmth or coolness through.
 
-`&ground=complement | key | earth | untoned` and the world's HUD menu switch
+**Under the sky: an orange ground, for an optical blend** (`relation: 'sky'`,
+the valley's default). A painter lays a bright red-orange under a blue sky and
+scumbles the sky over it thin, so the orange comes through the blue in flecks
+and through the paint, and the eye mixes the two. Complements mixed in the eye
+make a warm, luminous grey-blue that neither paint makes alone, and up close
+the blue vibrates against the orange.
+
+- **The sky's complement.** The ground is read from the sky alone: the mean of
+  the picture where it lies beyond `sky` metres along the ray (the world's dome,
+  `createBrushwork({ sky: 476 })`). Its hue is that colour's opposite, kept
+  between a cadmium red and an orange (`GLOW_HUES`). A blue sky gets an orange,
+  and a sky leaning cyan gets a redder one.
+- **Bright.** Its value is 0.95 × the sky's L* and its chroma 1.1 relative to
+  that, as far as gamut allows. It is lit, not an earth.
+- **The sky scumbled thin.** Marks where the picture is the sky are laid at
+  1 − `scumble` of their opacity (0.65 in the valley; `&scumble=`). There the
+  block-in isn't mixed to hide the ground: the blue is laid as it is, and the
+  orange is left to show.
+- Seen close in the sky: with the earth ground, the gaps show as a few
+  brown patches; with this one, orange threads through the whole sky between
+  the blue dabs.
+
+`&ground=sky | complement | key | earth | untoned` and the world's HUD menu switch
 the relation. `brush.setGround([r, g, b])` fixes the colour, and
 `brush.setGround(null)` gives the style's own. `&show=ground` paints the marks
 grey, so the ground shows in its colour wherever it comes through.

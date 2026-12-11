@@ -27,6 +27,7 @@
  *   airColumn      how much air lies along a line of sight (how many particles to paint)
  *   hueOf          a colour's hue angle on the chroma axis, and how coloured it is for its value
  *   toneGround     the toned ground (imprimatura) for a picture: value under its key, hue in relation to it
+ *                  (or under a sky: a bright orange, its complement, for the sky to be scumbled over; GLOW_HUES)
  *   overGround     thin paint mixed so that, over the ground, it reads as the colour meant (save the glow let through)
  *
  * Colours are linear light, as in ./optics.ts.
@@ -329,10 +330,17 @@ export const EARTH = -0.6;
  * sienna, yellow ochre) and green earth. No earth is violet or blue.
  */
 export const EARTH_HUES: [number, number][] = [[-1.35, -0.1], [2.55, 3.3]];
-/** The earth hue nearest θ. */
-export function earthHue(theta: number): number {
+/**
+ * The hues of a bright warm ground laid under a sky: red to orange (a cadmium
+ * red, a vermilion, a cadmium orange). Under a blue sky the complement is an
+ * orange-yellow, and the nearest of these an orange; a sky that leans cyan
+ * gets the redder end.
+ */
+export const GLOW_HUES: [number, number][] = [[-0.7, -0.15]];
+/** The hue nearest θ in `arcs` (by default the earths). */
+export function earthHue(theta: number, arcs: [number, number][] = EARTH_HUES): number {
   let best = theta, far = Infinity;
-  for (const [a, b] of EARTH_HUES) for (let k = -1; k <= 1; k++) {
+  for (const [a, b] of arcs) for (let k = -1; k <= 1; k++) {
     const t = theta + 2 * Math.PI * k, c = Math.min(b, Math.max(a, t)), d = Math.abs(t - c);
     if (d < far) { far = d; best = c; }
   }
@@ -358,17 +366,22 @@ export type GroundRelation = 'complement' | 'key' | 'earth';
  *   exact complement is a violet, and the nearest earth is a red oxide. Under a
  *   warm dusk it is a blue, and the nearest earth is green earth. Under a blue
  *   night it is a yellow, and the nearest earth is an ochre.
- *   `earths: false` lifts this.
+ *   `earths: false` lifts this; `hues` gives other arcs (GLOW_HUES).
+ * - **Under a sky**: pass the sky's colour as `mean`, with GLOW_HUES, a value
+ *   near 1 and a high chroma, and the ground is the bright orange a painter
+ *   lays under a blue sky. The sky is then scumbled thin over it, so the orange
+ *   shows through the blue in flecks and through the paint: at a distance the
+ *   two mix optically to a warm, luminous grey-blue that neither makes alone.
  * - **Chroma**: relative to its value (chroma ÷ luminance, as hueOf reads it),
  *   as far as gamut allows. A burnt sienna is about 0.85 and a raw umber
  *   about 0.4, so a dark ground stays an earth and doesn't glow like a dye.
  */
-export function toneGround(mean: RGB, { relation = 'complement' as GroundRelation, value = 0.7, chroma = 0.6, earths = true } = {}): RGB {
+export function toneGround(mean: RGB, { relation = 'complement' as GroundRelation, value = 0.7, chroma = 0.6, earths = true, hues = EARTH_HUES } = {}): RGB {
   const Yg = luminanceOf(Math.min(1, value * lightness(luminance(mean))));
   const h = hueOf(mean), w = relation === 'earth' ? 0 : smoothstep(0.03, 0.15, h.chroma);
   const t = relation === 'complement' ? h.theta + Math.PI : h.theta;
   const x = w * Math.cos(t) + (1 - w) * Math.cos(EARTH), y = w * Math.sin(t) + (1 - w) * Math.sin(EARTH);
-  const th = Math.atan2(y, x), d = chromaAxis(earths ? earthHue(th) : th);
+  const th = Math.atan2(y, x), d = chromaAxis(earths ? earthHue(th, hues) : th);
   let kmax = Infinity;
   for (let i = 0; i < 3; i++) if (Math.abs(d[i]) > 1e-9) kmax = Math.min(kmax, d[i] < 0 ? Yg / -d[i] : (1 - Yg) / d[i]);
   const k = Math.min(Math.max(0, chroma) * Yg, Math.max(0, kmax));
