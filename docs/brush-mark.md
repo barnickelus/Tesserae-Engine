@@ -178,6 +178,18 @@ createBrushwork(THREE, { …, air: { visibility: 220, humidity: 0.5, dust: 0.25,
 ```
 
 Leave `air` out where there is none to see, such as the studio.
+
+**First person** (`&view=first`, the **V** key or the HUD's eye button):
+
+- The camera sits at the wayfarer's eye with a small bob in the step. The body
+  is hidden, but the lantern and its light stay.
+- The gaze is the centre of the view. The focus is the distance along the look
+  to the ground, so what you look at is found and the rest is lost.
+- On a computer, a click locks the pointer for mouse-look, and Esc lets go.
+
+The canvas's resolution follows the frame rate (`&res=auto`): it drops when
+the frame rate can't hold 30 and rises when there is room. Phones and tablets
+start at budget 0.6.
 `&show=air` paints the particles by kind: blue molecules, white droplets,
 gold dust.
 

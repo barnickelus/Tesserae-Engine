@@ -20,12 +20,15 @@
     The air, a gas, is a stipple of its particles in front of it all: molecules (blue), water
     droplets (white, bright toward the sun), dust (warm), as many as the air along each line of sight holds.
 
-      keys:   WASD / arrows walk · Shift run · Space jump · drag to look · wheel to zoom
-      touch:  left half walks, right half looks
+      keys:   WASD / arrows walk · Shift run · Space jump · drag to look · wheel to zoom · V first / third person
+              (first person: click to look with the mouse, Esc to let go)
+      touch:  left half walks, right half looks; the eye button switches the view
 
       ?style=oil        oil | divisionist | sketch
       &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus size lost air
-      &budget=1         marks × (0.4 suits a laptop without a graphics card)
+      &budget=1         marks × (0.4 suits a laptop without a graphics card; phones and tablets start at 0.6)
+      &view=first       first person (default: third)
+      &res=auto         the canvas's resolution follows the frame rate (auto), or a fixed pixel ratio
       &air=0            no air; &visibility=220 (metres to 1/e), &humidity=0.5, &dust=0.25 (against the molecules)
       &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
   -->
@@ -39,7 +42,10 @@
     #hud b { color: #e9c58f; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
     #hud select { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16);
       border-radius: 6px; padding: 2px 6px; margin: 6px 4px 0 0; }
+    #hud button { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16);
+      border-radius: 6px; padding: 4px 10px; margin: 6px 4px 0 0; }
     #help { opacity: .75; margin-top: 4px; }
+    @media (pointer: coarse) { #help { display: none; } #hud button { padding: 8px 14px; } }
     body.still #hud { display: none; }
   </style>
   <script type="importmap">
@@ -55,7 +61,8 @@
   <div id="hud">
     <b>brushwork · world</b> <span id="count">—</span>
     <div><select id="style"></select><select id="show"></select></div>
-    <div id="help">WASD walk · Shift run · Space jump · drag to look · wheel zoom</div>
+    <div><button id="view">first person</button></div>
+    <div id="help">WASD walk · Shift run · Space jump · drag to look · V view</div>
   </div>
   <script type="module">
 import * as THREE from 'three';
@@ -66,7 +73,9 @@ const q = new URLSearchParams(location.search);
 const still = q.has('still');
 if (still) document.body.classList.add('still');
 let show = q.get('show') || 'paint';
-const BUDGET = +(q.get('budget') || 1);
+const COARSE = matchMedia('(pointer: coarse)').matches;
+const BUDGET = +(q.get('budget') || (COARSE ? 0.6 : 1));
+let view = q.get('view') === 'first' ? 'first' : 'third';
 
 // ---- noise: the world is a function of (x, z) -------------------------------
 const hash = (x, z) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -362,8 +371,10 @@ const mat = {
 };
 const rig = {};
 const wayfarer = new THREE.Group();
+const body = [];                                   // what first person hides: all but the lantern
 function part(name, geo, m, parent, pos = [0, 0, 0], paint = { scale: 1.6 }) {
   const mesh = new THREE.Mesh(geo, m);
+  if (!['bail', 'cap', 'glass', 'base'].includes(name)) body.push(mesh);
   mesh.position.set(...pos); mesh.castShadow = true; mesh.receiveShadow = true;
   parent.add(mesh);
   if (paint) brush.add(mesh, partOf(geo), { ...paint, key: `wayfarer-${name}` });
@@ -413,7 +424,7 @@ scene.add(wayfarer);
 
 // ---- the wayfarer's state, the walk, the camera ---------------------------------
 const me = { x: 0, z: 2, y: height(0, 2), vy: 0, yaw: Math.PI, speed: 0, phase: 0, air: false, swing: 0 };
-const cam = { yaw: Math.PI + 0.35, pitch: 0.26, dist: 6.5 };
+const cam = { yaw: Math.PI + 0.35, pitch: 0.26, dist: 6.5, look: -0.08, focus: 6 };   // look: first person's pitch (up +)
 function pose(dt) {
   const v = me.speed, w = Math.min(1, v / 2.2), run = Math.max(0, Math.min(1, (v - 2.2) / 2.8));
   const ph = me.phase, A = 0.45 * w + 0.3 * run;
@@ -436,9 +447,11 @@ function pose(dt) {
   me.swingA = (me.swingA || 0) + dt * me.swingV;
   rig.lantern.rotation.x = me.swingA - rig.shoulderR.rotation.x - rig.elbowR.rotation.x;
 }
+const ahead = new THREE.Vector3();
 function place() {
   wayfarer.position.set(me.x, me.y, me.z);
   wayfarer.rotation.y = me.yaw;
+  if (view === 'first') return placeFirst();
   const tx = me.x, ty = me.y + 1.45, tz = me.z;
   const cp = Math.cos(cam.pitch);
   let cx = tx + Math.sin(cam.yaw) * cp * cam.dist, cz = tz + Math.cos(cam.yaw) * cp * cam.dist, cy = ty + Math.sin(cam.pitch) * cam.dist;
@@ -454,6 +467,34 @@ function place() {
   seen.set(me.x, me.y, me.z);
 }
 const gazeAt = new THREE.Vector3();
+// first person: the eye at the head, a little bob in the step; the eye rests where you look, and the
+// focus is the distance along that look to the ground (found there, lost round about and far off)
+function placeFirst() {
+  const w = Math.min(1, me.speed / 2.2), bob = me.air ? 0 : 0.035 * w * Math.sin(2 * me.phase);
+  const cl = Math.cos(cam.look);
+  ahead.set(-Math.sin(cam.yaw) * cl, Math.sin(cam.look), -Math.cos(cam.yaw) * cl);
+  camera.position.set(me.x, me.y + 1.62 + bob, me.z);
+  camera.lookAt(camera.position.x + ahead.x, camera.position.y + ahead.y, camera.position.z + ahead.z);
+  sky.position.copy(camera.position);
+  sun.position.set(me.x + SUN.x * 110, me.y + SUN.y * 110, me.z + SUN.z * 110); sun.target.position.set(me.x, me.y, me.z);
+  let hit = 120;
+  for (let t = 0.5; t < 120; t *= 1.08) {
+    const x = camera.position.x + ahead.x * t, y = camera.position.y + ahead.y * t, z = camera.position.z + ahead.z * t;
+    if (y < height(x, z)) { hit = t; break; }
+  }
+  cam.focus += (Math.max(2.5, Math.min(80, hit)) - cam.focus) * 0.15;
+  brush.uniforms.uFocus.value = cam.focus;
+  brush.setGaze(0, -0.05, 0.55, 0.8);
+  seen.set(me.x, me.y, me.z);
+}
+function setView(v) {
+  view = v;
+  for (const m of body) m.visible = view !== 'first';
+  if (view === 'first') { cam.yaw = me.yaw + Math.PI; cam.look = -0.08; }
+  else { cam.yaw = me.yaw + Math.PI + 0.35; if (document.pointerLockElement) document.exitPointerLock(); }
+  const b = document.getElementById('view'); if (b) b.textContent = view === 'first' ? 'third person' : 'first person';
+  place();
+}
 function blocked(x, z) {
   if (Math.hypot(x, z) > WORLD_R) return true;
   if (Math.hypot(x - LAKE[0], z - LAKE[1]) < LAKE_R + 2 && height(x, z) < -0.9) return true;     // wade the shallows, not the lake
@@ -467,7 +508,7 @@ function step(dt, input) {
   if (mag > 0.05) {
     const want = Math.atan2(-ix, iz) + cam.yaw + Math.PI;                      // [right, forward], relative to where the camera looks
     let d = want - me.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-    me.yaw += d * Math.min(1, dt * 10);
+    me.yaw += view === 'first' ? d : d * Math.min(1, dt * 10);
   }
   const nx = me.x + Math.sin(me.yaw) * me.speed * dt, nz = me.z + Math.cos(me.yaw) * me.speed * dt;
   if (!blocked(nx, nz)) { me.x = nx; me.z = nz; } else if (!blocked(nx, me.z)) me.x = nx; else if (!blocked(me.x, nz)) me.z = nz; else me.speed *= 0.5;
@@ -482,11 +523,21 @@ function step(dt, input) {
 
 // ---- input ---------------------------------------------------------------------
 const keys = {};
-addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
+addEventListener('keydown', (e) => {
+  keys[e.code] = true; if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyV' && !e.repeat) setView(view === 'first' ? 'third' : 'first');
+});
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 const touch = { move: [0, 0], look: null, stick: null };
 let drag = null;
+const turn = (dx, dy) => {
+  if (view === 'first') { cam.yaw -= dx * 0.004; cam.look = Math.max(-1.25, Math.min(1.25, cam.look - dy * 0.004)); }
+  else { cam.yaw -= dx * 0.006; cam.pitch = Math.max(-0.1, Math.min(1.1, cam.pitch + dy * 0.004)); }
+};
+document.addEventListener('mousemove', (e) => { if (document.pointerLockElement === renderer.domElement) turn(e.movementX, e.movementY); });
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (view === 'first' && e.pointerType === 'mouse' && !document.pointerLockElement) { renderer.domElement.requestPointerLock?.(); return; }
+  if (document.pointerLockElement) return;
   renderer.domElement.setPointerCapture(e.pointerId);
   if (e.pointerType === 'touch' && e.clientX < innerWidth / 2) touch.stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
   else drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -494,13 +545,13 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (touch.stick && e.pointerId === touch.stick.id) { touch.move = [(e.clientX - touch.stick.x) / 60, (e.clientY - touch.stick.y) / 60]; return; }
   if (drag && e.pointerId === drag.id) {
-    cam.yaw -= (e.clientX - drag.x) * 0.006; cam.pitch = Math.max(-0.1, Math.min(1.1, cam.pitch + (e.clientY - drag.y) * 0.004));
+    turn(e.clientX - drag.x, e.clientY - drag.y);
     drag.x = e.clientX; drag.y = e.clientY;
   }
 });
 const up = (e) => { if (touch.stick && e.pointerId === touch.stick.id) { touch.stick = null; touch.move = [0, 0]; } if (drag && e.pointerId === drag.id) drag = null; };
 renderer.domElement.addEventListener('pointerup', up); renderer.domElement.addEventListener('pointercancel', up);
-addEventListener('wheel', (e) => { cam.dist = Math.max(2.5, Math.min(14, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
+addEventListener('wheel', (e) => { if (view === 'third') cam.dist = Math.max(2.5, Math.min(14, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
 function input() {
   let x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   let z = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -514,11 +565,23 @@ for (const k of Object.keys(STYLES)) $('style').add(new Option(k, k, false, STYL
 for (const k of ['picture', ...SHOW]) $('show').add(new Option(k, k, false, k === show));
 $('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); };
 $('show').onchange = (e) => { show = e.target.value; };
+$('view').onclick = () => setView(view === 'first' ? 'third' : 'first');
 let fps = 0;
-function hud() { $('count').textContent = `${brush.stats.total.toLocaleString()} marks · ${fps.toFixed(0)} fps`; }
+function hud() { $('count').textContent = `${brush.stats.total.toLocaleString()} marks · ${fps.toFixed(0)} fps · ×${ratio.toFixed(2)}`; }
+// the canvas's resolution follows the frame rate: down when it can't keep 30, up when it has room
+const RES = q.get('res') || 'auto', CAP = Math.min(1.5, devicePixelRatio);
+let ratio = RES === 'auto' ? Math.min(CAP, COARSE ? 1 : CAP) : +RES, resT = 0;
+if (!still) renderer.setPixelRatio(ratio);
+function adapt(dt) {
+  if (RES !== 'auto' || (resT += dt) < 1.5) return;
+  resT = 0;
+  const next = fps < 28 ? Math.max(0.5, ratio * 0.85) : fps > 55 ? Math.min(CAP, ratio * 1.1) : ratio;
+  if (Math.abs(next - ratio) > 0.02) { ratio = next; renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight); }
+}
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 // ---- go ------------------------------------------------------------------------
-pose(0); place();
+pose(0); setView(view);
 updateLOD(0, true);
 let last = performance.now();
 function frame(now) {
@@ -528,7 +591,7 @@ function frame(now) {
   updateLOD(6);
   brush.tick(dt);
   brush.render(show);
-  hud();
+  hud(); adapt(dt);
   requestAnimationFrame(frame);
 }
 if (!still) requestAnimationFrame(frame);
@@ -539,7 +602,7 @@ let simT = -1, leg = 1;
 function autopilot(dt) {
   while (leg < PATH.length - 1 && Math.hypot(PATH[leg][0] - me.x, PATH[leg][1] - me.z) < 3) leg++;
   const [tx, tz] = PATH[leg], a = Math.atan2(tx - me.x, tz - me.z);
-  let d = (me.yaw + Math.PI + 0.35) - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+  let d = (me.yaw + Math.PI + (view === 'first' ? 0 : 0.35)) - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
   cam.yaw += d * Math.min(1, dt * 0.9);                                   // the camera follows, a little to the side
   const rel = a - (cam.yaw + Math.PI), near = Math.hypot(tx - me.x, tz - me.z) > 1.5 ? 1 : 0;
   step(dt, { move: [-Math.sin(rel) * near, Math.cos(rel) * near], run: false, jump: false });
@@ -548,7 +611,7 @@ window.brushAt = (t, sh = show) => {
   const dt = 1 / 30;
   if (simT < 0 || t < simT) {
     Object.assign(me, { x: 0, z: 2, y: height(0, 2), vy: 0, yaw: Math.PI, speed: 0, phase: 0, air: false, swingA: 0, swingV: 0 });
-    cam.yaw = Math.PI + 0.35; leg = 1; simT = 0;
+    cam.yaw = Math.PI + (view === 'first' ? 0 : 0.35); cam.look = -0.08; cam.focus = 6; leg = 1; simT = 0;
     pose(0); place(); updateLOD(0, true); brush.tick(10);
   }
   while (simT + dt <= t + 1e-9) { autopilot(dt); updateLOD(1e9); brush.tick(dt); simT += dt; }
@@ -556,7 +619,7 @@ window.brushAt = (t, sh = show) => {
   brush.render(sh);
   return brush.stats;
 };
-window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height };
+window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height, setView };
 window.brushReady = true;
 if (still) window.brushAt(+(q.get('t') || 0));
   </script>
