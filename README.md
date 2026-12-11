@@ -26,6 +26,7 @@ Tesserae-Engine/
 │   ├── glb-sampler.html      # GLB → surface tesserae (form validation; ?model= a tess scene, in Cycles' light)
 │   ├── tess-mosaic.html      # a tess scene as a moving mosaic: tiles ride keyed objects, Cycles' light, ▶ play
 │   ├── brushwork.html        # a scene painted in brush marks, each carrying colour, tone, speed, impasto, blend, edge…
+│   ├── brushwork-world.html  # a valley to walk as a lantern-carrying wayfarer, painted live in brush marks
 │   ├── tessera-avatar.html   # Animated GLB → bone-skinned tesserae
 │   ├── semantic-tesserae.html # Region-based semantic sizing experiment
 │   ├── tessera-occupancy.html # Adaptive sparse-voxel tesserae with opacity

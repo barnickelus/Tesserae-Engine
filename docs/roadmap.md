@@ -1171,6 +1171,10 @@
 - [x] **brushwork.html**: the Empress in a studio, painted live, with a slider on
       each value and a false-colour view of any value (`&show=`).
       `tools/page-shot.mjs` takes stills and film frames headless.
+- [x] **Carriers added and removed live**, with per-material brushes, shared
+      placements, cross-fades and a budget that trades count for size.
+      **brushwork-world.html**: a seeded valley and a playable wayfarer (walk,
+      run, jump, lantern), with marks streamed by distance.
 - [ ] Tess scenes in Cycles' light (`--engine brush`), importance-sized marks.
 
 ## Backlog

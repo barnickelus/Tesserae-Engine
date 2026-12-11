@@ -14,6 +14,7 @@ The parts:
 | The tests | [`tools/test/brush.test.mjs`](../tools/test/brush.test.mjs) |
 | The module any three.js page can use | [`examples/lib/brush-kit.js`](../examples/lib/brush-kit.js) |
 | The demo | [`examples/brushwork.html`](../examples/brushwork.html) |
+| A world to walk, painted live | [`examples/brushwork-world.html`](../examples/brushwork-world.html) |
 
 ## How a frame is painted
 
@@ -113,12 +114,57 @@ pass tone opacity speed texture impasto stipple blend edge contrast focus
 
 `&show=picture` shows the three.js render the marks read.
 
+## Carriers, and painting a world
+
+Marks ride on **carriers**, which can be added and removed at any time:
+
+```js
+const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8 });
+const h = brush.add(mesh, { positions, normals, index }, { scale: 6, last: 2, brush: GRASS, field, key: 'ground3,4:0', fade: 0.7 });
+h.remove();                                // fades out, then goes
+brush.tick(dt); brush.render('paint');     // each frame
+```
+
+Each carrier is painted on its own terms against the style:
+
+| Option | What it does |
+|---|---|
+| `scale` | mark size × (something far off paints bigger) |
+| `first`, `last` | which passes it gets |
+| `stretch`, `cover`, `turn` | length ×, coverage ×, extra jitter on the flow |
+| `flow` | `fall`, `contour` or `any`, overriding the pass |
+| `brush` | the material's own brush: any brush value as `[mean, spread]` |
+| `field` | on flat ground, the way marks run (a flow field: wind in the grass) |
+| `key` | carriers with the same key share one placement (twenty trees of one kind are placed once) |
+| `fade` | seconds to cross-fade in and out |
+
+`budget` trades count for size: half the budget gives half the marks, each
+bigger, so coverage stays.
+
+`brushwork-world.html` is built on this:
+
+- **The world.** A seeded valley: meadow, a lake, woods of broadleaf and fir,
+  boulders, a path up to a ruined tower, mountains all round, and a sky dome that
+  travels with the eye.
+- **The wayfarer.** A playable figure of rigid parts on a small rig: coat, scarf,
+  hat, satchel, and a lantern whose light the marks read like any other. It has
+  a walk and run cycle, a jump, and a pendulum lantern.
+- **Distance bands.** Every carrier has detail levels by distance from the
+  wayfarer: fine and many close to, broad further off, a few big strokes for the
+  mountains. When a carrier changes band it is painted again, cross-fading.
+- **Brushes per material.** Grass sweeps along a wind field, foliage is dabbed,
+  water is dragged long, stone is laid in blocks, and the sky is scumbled.
+
+The edge test compares distances along each pixel's ray, not view depth, so a
+sky dome round the eye stays whole.
+
 ## Rendering headless
 
 ```
 cd tools
 node page-shot.mjs "examples/brushwork.html?style=oil" out.png --size 1280x720 --shows picture,paint,impasto
 node page-shot.mjs "examples/brushwork.html" frames/ --frames 0:143:24      # f0000.png … at t = n/24
+node page-shot.mjs "examples/brushwork-world.html?budget=0.5" frames/ --frames 0:191:24   # the wayfarer walks the path
 ```
 
 At 1280×720 with about 100k marks, a frame takes about 5 s in software

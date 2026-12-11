@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Brushwork World</title>
+  <!--
+    brushwork-world.html: a valley at the end of the day, and a wayfarer to walk it, painted live in brush
+    marks (examples/lib/brush-kit.js, docs/brush-mark.md).
+
+    The world is seeded and procedural: rolling meadow, a lake, woods of broadleaf and fir, boulders,
+    a path up to a ruined tower on its hill, mountains all round, and a sky with the sun low. The wayfarer
+    is built of rigid parts on a small rig: long coat, scarf, wide hat, satchel, and a lantern whose
+    light the marks read like any other.
+
+    Marks ride every surface. Near the wayfarer they are fine and many, further off fewer and broader,
+    out to the mountains in a few big strokes. They're placed per terrain chunk and per carrier as
+    the wayfarer walks, cross-fading. Each material paints with its own brush: grass sweeps along
+    the wind, foliage is dabbed, water is dragged long, stone is laid in blocks, the sky is scumbled.
+
+      keys:   WASD / arrows walk · Shift run · Space jump · drag to look · wheel to zoom
+      touch:  left half walks, right half looks
+
+      ?style=oil        oil | divisionist | sketch
+      &show=paint       paint | picture | pass tone opacity speed texture impasto stipple blend edge contrast focus
+      &budget=1         marks × (0.4 suits a laptop without a graphics card)
+      &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden; touch-action: none;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e7e0d4; }
+    canvas { display: block; }
+    #hud { position: fixed; top: 12px; left: 12px; padding: 8px 10px; border-radius: 8px; max-width: calc(100vw - 48px);
+      background: rgba(22,16,10,.7); border: 1px solid rgba(255,230,200,.12); }
+    #hud b { color: #e9c58f; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+    #hud select { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16);
+      border-radius: 6px; padding: 2px 6px; margin: 6px 4px 0 0; }
+    #help { opacity: .75; margin-top: 4px; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <b>brushwork · world</b> <span id="count">—</span>
+    <div><select id="style"></select><select id="show"></select></div>
+    <div id="help">WASD walk · Shift run · Space jump · drag to look · wheel zoom</div>
+  </div>
+  <script type="module">
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createBrushwork, STYLES, SHOW, mulberry32 } from './lib/brush-kit.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+let show = q.get('show') || 'paint';
+const BUDGET = +(q.get('budget') || 1);
+
+// ---- noise: the world is a function of (x, z) -------------------------------
+const hash = (x, z) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+function vnoise(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  const a = hash(xi, zi), b = hash(xi + 1, zi), c = hash(xi, zi + 1), d = hash(xi + 1, zi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const fbm = (x, z, o = 5) => { let s = 0, a = 0.5, f = 1; for (let i = 0; i < o; i++) { s += a * vnoise(x * f + i * 17.3, z * f - i * 9.1); a *= 0.5; f *= 2.03; } return s; };
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+const LAKE = [-26, -30], LAKE_R = 23, TOWER = [44, -70], WORLD_R = 138;
+const PATH = [[0, 4], [6, -10], [16, -26], [27, -44], [37, -60], [42, -66]];
+function pathDist(x, z) {
+  let best = 1e9;
+  for (let i = 0; i < PATH.length - 1; i++) {
+    const [ax, az] = PATH[i], [bx, bz] = PATH[i + 1], dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz));
+  }
+  return best;
+}
+function height(x, z) {
+  let h = 2.5 + (fbm(x * 0.011, z * 0.011) - 0.45) * 16 + (fbm(x * 0.05, z * 0.05, 3) - 0.5) * 2.2;
+  const r = Math.hypot(x, z);
+  h += smooth(95, 150, r) * 26;                                            // the valley's rim
+  h += 11 * Math.exp(-((x - TOWER[0]) ** 2 + (z - TOWER[1]) ** 2) / 500);  // the tower's hill
+  const dl = Math.hypot(x - LAKE[0], z - LAKE[1]);
+  h = h + (-3.2 - h) * smooth(LAKE_R, 8, dl);                             // the lake's bowl
+  h = h + (Math.max(h, 1.5) - h) * smooth(16, 6, Math.hypot(x, z - 4));     // the start: dry, gentle
+  return h;
+}
+function groundColor(x, z, h, slope) {
+  const n = fbm(x * 0.08, z * 0.08, 3), m = vnoise(x * 0.6, z * 0.6);
+  let c = [0.07 + 0.1 * n, 0.16 + 0.12 * n, 0.03 + 0.025 * n];                   // meadow
+  const dry = smooth(0.45, 0.7, fbm(x * 0.02 + 40, z * 0.02, 3));
+  c = c.map((v, i) => v + ([0.2, 0.15, 0.03][i] - v) * dry * 0.6);              // drier, golden grass
+  c = c.map((v, i) => v + ([0.42, 0.36, 0.25][i] - v) * smooth(LAKE_R + 4, LAKE_R, Math.hypot(x - LAKE[0], z - LAKE[1])));   // shore sand
+  c = c.map((v, i) => v + ([0.25, 0.23, 0.2][i] - v) * smooth(0.55, 0.85, slope)); // rock
+  c = c.map((v, i) => v + ([0.3, 0.21, 0.12][i] - v) * smooth(2.2, 1.0, pathDist(x, z)));   // the path
+  return c;
+}
+
+// ---- renderer, scene, light ------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(still ? 1 : Math.min(1.5, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 0.95;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const HAZE = new THREE.Color().setRGB(0.62, 0.5, 0.42);
+scene.fog = new THREE.Fog(HAZE, 70, 600);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.2, 1200);
+
+const SUN = new THREE.Vector3(-0.8, 0.34, -0.3).normalize();                 // low, from the left and a little ahead: late light
+const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.7, 0.42), 3.6);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 220 });
+scene.add(sun, sun.target);
+scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.4, 0.5, 0.75), new THREE.Color().setRGB(0.16, 0.11, 0.06), 0.7));
+
+// the sky: a dome that travels with the eye, gradient, sun, clouds
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: true, fog: false,
+  uniforms: { uSun: { value: SUN } },
+  vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform vec3 uSun; varying vec3 vDir;
+    float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+    float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * n(p); p *= 2.03; a *= 0.5; } return s; }
+    void main() {
+      vec3 d = normalize(vDir); float y = max(d.y, -0.2);
+      vec3 zen = vec3(0.09, 0.2, 0.52), hor = vec3(1.0, 0.6, 0.32);
+      vec3 c = mix(hor, zen, pow(smoothstep(-0.02, 0.75, y), 0.6));
+      float s = max(dot(d, uSun), 0.0);
+      c += vec3(1.0, 0.6, 0.3) * (pow(s, 6.0) * 0.6 + pow(s, 60.0) * 1.5) + vec3(4.0, 3.2, 2.2) * smoothstep(0.9993, 0.9997, s);
+      vec2 p = d.xz / (d.y + 0.12) * 1.6;
+      float cl = smoothstep(0.5, 0.78, fbm(p + vec2(3.0, 1.0))) * smoothstep(0.02, 0.2, d.y);
+      vec3 cc = mix(vec3(0.55, 0.42, 0.45), vec3(1.0, 0.78, 0.55), pow(s, 3.0));
+      c = mix(c, cc, cl * 0.85);
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(480, 48, 24), skyMat);
+scene.add(sky);
+{
+  const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat));
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene, 0.02).texture;
+  scene.environmentIntensity = 0.5;
+}
+
+// ---- the brushwork, and what it paints --------------------------------------
+let style = STYLES[q.get('style')] || STYLES.oil;
+const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 1.8, budget: BUDGET, focus: 6, aperture: +(q.get('aperture') || 0.0015) });
+const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
+
+// materials' own brushes
+const GRASS = { speed: [0.75, 0.2], texture: [0.75, 0.15], impasto: [0.3, 0.15], tone: [0, 0.22], blend: [0.14, 0.08], curve: [0.25, 0.25] };
+const FOLIAGE = { speed: [0.25, 0.15], texture: [0.6, 0.2], impasto: [0.55, 0.2], stipple: [0.45, 0.25], curve: [0.35, 0.3] };
+const STONE = { speed: [0.3, 0.15], texture: [0.85, 0.1], impasto: [0.45, 0.15], curve: [0.05, 0.05] };
+const WATER = { speed: [0.85, 0.1], texture: [0.35, 0.15], impasto: [0.15, 0.1], curve: [0.05, 0.05], blend: [0.12, 0.06] };
+const SKY = { speed: [0.85, 0.1], texture: [0.5, 0.2], impasto: [0.06, 0.04], curve: [0.3, 0.2], edge: [0.6, 0.2] };
+
+// Level of detail: each carrier has levels by distance from the wayfarer, nearest first.
+// A carrier whose level changes is painted again (cross-fading); identical carriers share a placement.
+const lod = [];
+const inward = (geo) => { const p = partOf(geo); p.normals = p.normals.map((v) => -v); return p; };   // seen from inside
+function painted(object, geo, levels, key, part = partOf(geo)) {
+  object.updateMatrixWorld(true);
+  const c = new THREE.Vector3(); geo.computeBoundingSphere(); c.copy(geo.boundingSphere.center).applyMatrix4(object.matrixWorld);
+  const item = { object, part, levels, key, center: c, radius: geo.boundingSphere.radius * object.scale.x, level: -1, handle: null };
+  lod.push(item); return item;
+}
+const seen = new THREE.Vector3();
+function updateLOD(maxMs = 6, instant = false) {
+  const t0 = performance.now(), want = [];
+  for (const it of lod) {
+    const d = Math.max(0, it.center.distanceTo(seen) - it.radius);
+    let L = it.levels.findIndex((lv) => d < lv.dist * (it.level >= 0 && lv === it.levels[it.level] ? 1.12 : 1));
+    if (L !== it.level) want.push([d, it, L]);
+  }
+  want.sort((a, b) => a[0] - b[0]);
+  for (const [, it, L] of want) {
+    if (!instant && performance.now() - t0 > maxMs) break;
+    if (it.handle) it.handle.remove(instant);
+    it.handle = L < 0 ? null : brush.add(it.object, it.part, { ...it.levels[L].opts, key: `${it.key}:${L}`, fade: instant ? 0 : 0.7 });
+    it.level = L;
+  }
+  return want.length;
+}
+
+// ---- terrain, in chunks ------------------------------------------------------
+const CH = 16, terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+const wind = (ox, oz) => (x, y, z) => { const a = 1.1 + 0.9 * Math.sin((x + ox) * 0.05) + 0.7 * Math.cos((z + oz) * 0.07); return [Math.cos(a), 0, Math.sin(a)]; };
+for (let cx = -9; cx < 9; cx++) for (let cz = -9; cz < 9; cz++) {
+  const ox = (cx + 0.5) * CH, oz = (cz + 0.5) * CH;
+  if (Math.hypot(ox, oz) > 158) continue;
+  const g = new THREE.PlaneGeometry(CH, CH, 24, 24).rotateX(-Math.PI / 2);
+  const P = g.getAttribute('position'), cols = new Float32Array(P.count * 3), nrm = g.getAttribute('normal');
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i) + ox, z = P.getZ(i) + oz, e = 0.4;
+    const y = height(x, z);
+    P.setY(i, y);
+    const nx = height(x - e, z) - height(x + e, z), nz = height(x, z - e) - height(x, z + e), l = Math.hypot(nx, 2 * e, nz);
+    nrm.setXYZ(i, nx / l, 2 * e / l, nz / l);
+    const c = groundColor(x, z, y, 1 - 2 * e / l);
+    cols.set(c, i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  const m = new THREE.Mesh(g, terrainMat);
+  m.position.set(ox, 0, oz); m.receiveShadow = true;
+  scene.add(m);
+  const field = wind(ox, oz);
+  painted(m, g, [
+    { dist: 12, opts: { scale: 6, last: 2, cover: 0.8, brush: GRASS, stretch: 1.7, field, turn: 0.3 } },
+    { dist: 35, opts: { scale: 9, last: 1, cover: 1.3, brush: GRASS, stretch: 1.7, field, turn: 0.3 } },
+    { dist: 90, opts: { scale: 22, last: 1, cover: 1.3, brush: GRASS, stretch: 1.7, field, turn: 0.4 } },
+    { dist: Infinity, opts: { scale: 50, last: 1, cover: 1.3, brush: GRASS, stretch: 1.7, field, turn: 0.6 } },
+  ], `ground${cx},${cz}`);
+}
+
+// the lake
+{
+  const g = new THREE.CircleGeometry(LAKE_R + 2, 48).rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.05, 0.09, 0.1), roughness: 0.12, metalness: 0.1 }));
+  m.position.set(LAKE[0], 0, LAKE[1]); m.receiveShadow = true; scene.add(m);
+  const across = () => [1, 0, 0.15];
+  painted(m, g, [
+    { dist: 30, opts: { scale: 12, last: 2, stretch: 2.4, brush: WATER, field: across, turn: 0.15 } },
+    { dist: Infinity, opts: { scale: 24, last: 2, stretch: 2.6, brush: WATER, field: across, turn: 0.15 } },
+  ], 'lake');
+}
+
+// mountains round the valley
+{
+  const g = new THREE.CylinderGeometry(300, 380, 1, 160, 8, true);
+  const P = g.getAttribute('position');
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), z = P.getZ(i), a = Math.atan2(z, x), t = P.getY(i) + 0.5;     // t: 1 at the ridge
+    const ridge = 40 + 70 * fbm(Math.cos(a) * 3 + 5, Math.sin(a) * 3 + 5, 4);
+    const r = 300 + 80 * (1 - t);
+    P.setXYZ(i, Math.cos(a) * r, -10 + t * ridge, Math.sin(a) * r);
+  }
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.22, 0.2, 0.22), roughness: 1, side: THREE.DoubleSide }));
+  scene.add(m);
+  painted(m, g, [{ dist: Infinity, opts: { scale: 250, last: 1, brush: STONE, flow: 'fall', turn: 0.5 } }], 'mountains', inward(g));
+}
+painted(sky, sky.geometry, [{ dist: Infinity, opts: { scale: 500, last: 2, brush: SKY, flow: 'contour', turn: 0.35, stretch: 1.8 } }], 'sky', inward(sky.geometry));
+
+// ---- trees, rocks, the ruin -----------------------------------------------------
+const rand = mulberry32(2024);
+function lumpy(geo, amt, freq, seed) {
+  const P = geo.getAttribute('position'), v = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    v.fromBufferAttribute(P, i);
+    const k = 1 + amt * (vnoise(v.x * freq + seed, v.z * freq + v.y * 0.7 * freq) - 0.5) * 2;
+    P.setXYZ(i, v.x * k, v.y * k, v.z * k);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+const colored = (geo, c, jit, seed) => {
+  const P = geo.getAttribute('position'), a = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) { const n = 1 + jit * (vnoise(P.getX(i) * 2.1 + seed, P.getY(i) * 2.3 + P.getZ(i) * 1.7) - 0.5); a.set([c[0] * n, c[1] * n, c[2] * n], i * 3); }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); return geo;
+};
+const plain = (g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k); return g; };
+const barkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+const stoneMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+// a few of each kind, shared by many
+const broad = [0, 1, 2].map((s) => {
+  const trunk = colored(plain(new THREE.CylinderGeometry(0.22, 0.38, 4.2, 8).translate(0, 2.1, 0)), [0.16, 0.1, 0.06], 0.5, s);
+  const blobs = [[0, 4.8, 0, 2.3], [1.1, 4.1, 0.4, 1.6], [-0.9, 4.3, -0.5, 1.7], [0.2, 5.9, -0.3, 1.5]].map(([x, y, z, r], k) =>
+    plain(lumpy(new THREE.IcosahedronGeometry(r * (0.85 + 0.3 * (((s * 7 + k) % 5) / 5)), 2), 0.22, 1.3, s * 10 + k)).translate(x, y, z));
+  const leaves = colored(mergeGeometries(blobs), [0.09 + 0.03 * s, 0.17, 0.04], 0.7, s + 3);
+  return { trunk, leaves };
+});
+const firs = [0, 1].map((s) => {
+  const trunk = colored(plain(new THREE.CylinderGeometry(0.15, 0.3, 3, 7).translate(0, 1.5, 0)), [0.14, 0.09, 0.06], 0.4, s);
+  const cones = [0, 1, 2, 3].map((k) => plain(lumpy(new THREE.ConeGeometry(2.2 - k * 0.45, 2.6, 10, 2), 0.12, 2, s * 5 + k)).translate(0, 2.2 + k * 1.45, 0));
+  return { trunk, leaves: colored(mergeGeometries(cones), [0.04, 0.12, 0.07], 0.6, s + 9) };
+});
+const rocks = [0, 1, 2, 3].map((s) => colored(lumpy(new THREE.DodecahedronGeometry(1, 1), 0.3, 1.1, s * 3), [0.3, 0.28, 0.25], 0.5, s));
+const obstacles = [];
+const free = (x, z, r) => {
+  if (Math.hypot(x, z) > WORLD_R - 8) return false;
+  if (Math.hypot(x - LAKE[0], z - LAKE[1]) < LAKE_R + 2 || pathDist(x, z) < 3.5 || Math.hypot(x - TOWER[0], z - TOWER[1]) < 10 || Math.hypot(x, z - 4) < 9) return false;
+  return obstacles.every(([ox, oz, or]) => Math.hypot(x - ox, z - oz) > or + r);
+};
+const NEAR_TREE = [
+  { dist: 14, opts: { scale: 8, last: 2 } }, { dist: 40, opts: { scale: 16, last: 1, cover: 1.4 } }, { dist: Infinity, opts: { scale: 35, last: 1, cover: 1.4 } },
+];
+const leafLv = NEAR_TREE.map((l) => ({ dist: l.dist, opts: { ...l.opts, brush: FOLIAGE, flow: 'any', turn: 1.2, stretch: 0.7 } }));
+const barkLv = NEAR_TREE.slice(0, 2).map((l) => ({ dist: l.dist, opts: { ...l.opts, brush: STONE, flow: 'fall', turn: 0.2 } }));
+for (let tries = 0, n = 0; tries < 4000 && n < 150; tries++) {
+  const x = (rand() * 2 - 1) * WORLD_R, z = (rand() * 2 - 1) * WORLD_R;
+  const woods = fbm(x * 0.018 + 11, z * 0.018 - 4, 3);
+  if (woods < 0.5 + 0.12 * rand() || !free(x, z, 2.5)) continue;
+  const fir = height(x, z) > 6 || rand() < 0.3, kind = fir ? firs[n % 2] : broad[n % 3], kname = fir ? `fir${n % 2}` : `broad${n % 3}`;
+  const sc = 0.8 + 0.5 * rand();
+  for (const [geo, mat, lv, part] of [[kind.trunk, barkMat, barkLv, 'trunk'], [kind.leaves, leafMat, leafLv, 'leaves']]) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, height(x, z) - 0.1, z); m.scale.setScalar(sc); m.rotation.y = rand() * 6.28;
+    m.castShadow = m.receiveShadow = true; scene.add(m);
+    painted(m, geo, lv, `${kname}${part}`);
+  }
+  obstacles.push([x, z, 0.5 * sc]); n++;
+}
+for (let tries = 0, n = 0; tries < 2000 && n < 45; tries++) {
+  const x = (rand() * 2 - 1) * WORLD_R, z = (rand() * 2 - 1) * WORLD_R, sc = 0.5 + 1.6 * rand() ** 2;
+  if (!free(x, z, sc + 1)) continue;
+  const k = n % 4, m = new THREE.Mesh(rocks[k], stoneMat);
+  m.position.set(x, height(x, z) - sc * 0.3, z); m.scale.set(sc * 1.3, sc, sc * 1.1); m.rotation.y = rand() * 6.28;
+  m.castShadow = m.receiveShadow = true; scene.add(m);
+  painted(m, rocks[k], [{ dist: 16, opts: { scale: 4, last: 2, brush: STONE, flow: 'fall' } }, { dist: 60, opts: { scale: 8, last: 1, brush: STONE } }, { dist: Infinity, opts: { scale: 18, last: 1, brush: STONE } }], `rock${k}`);
+  obstacles.push([x, z, sc * 1.1]); n++;
+}
+{ // the ruined tower on its hill, and its fallen stones
+  const parts = [colored(plain(new THREE.CylinderGeometry(3.2, 3.6, 12, 22, 8)).translate(0, 6, 0), [0.42, 0.38, 0.32], 0.55, 1)];
+  for (let k = 0; k < 11; k++) {
+    if (k === 3 || k === 7) continue;                                  // broken merlons
+    const a = (k / 11) * Math.PI * 2;
+    parts.push(colored(plain(new THREE.BoxGeometry(1.1, 1.3 + (k % 3) * 0.3, 0.8)).rotateY(-a).translate(Math.cos(a) * 3, 12.6, Math.sin(a) * 3), [0.4, 0.36, 0.31], 0.5, k));
+  }
+  parts.push(colored(plain(new THREE.BoxGeometry(1.4, 2.6, 0.6)).translate(0, 1.3, 3.3), [0.05, 0.04, 0.035], 0.2, 5));   // the doorway's dark
+  const g = mergeGeometries(parts);
+  const m = new THREE.Mesh(g, stoneMat);
+  const ty = height(TOWER[0], TOWER[1]) - 0.4;
+  m.position.set(TOWER[0], ty, TOWER[1]); m.rotation.y = -0.6; m.castShadow = m.receiveShadow = true; scene.add(m);
+  painted(m, g, [{ dist: 25, opts: { scale: 6, last: 2, brush: STONE, flow: 'fall' } }, { dist: 70, opts: { scale: 10, last: 2, brush: STONE, flow: 'fall' } }, { dist: Infinity, opts: { scale: 20, last: 1, brush: STONE, flow: 'fall' } }], 'tower');
+  obstacles.push([TOWER[0], TOWER[1], 3.8]);
+}
+
+// ---- the wayfarer ----------------------------------------------------------------
+const M = (r, g, b, o = {}) => new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(r, g, b), roughness: 0.8, ...o });
+const mat = {
+  coat: M(0.05, 0.15, 0.17), scarf: M(0.45, 0.09, 0.04), hat: M(0.16, 0.1, 0.055, { roughness: 0.95 }), skin: M(0.55, 0.37, 0.27, { roughness: 0.6 }),
+  trousers: M(0.17, 0.15, 0.12), boots: M(0.08, 0.05, 0.035, { roughness: 0.5 }), leather: M(0.32, 0.17, 0.08, { roughness: 0.65 }),
+  brass: M(0.6, 0.42, 0.18, { metalness: 1, roughness: 0.35 }), glass: M(1, 0.75, 0.4, { emissive: new THREE.Color().setRGB(1, 0.62, 0.25), emissiveIntensity: 5 }),
+};
+const rig = {};
+const wayfarer = new THREE.Group();
+function part(name, geo, m, parent, pos = [0, 0, 0], paint = { scale: 1.6 }) {
+  const mesh = new THREE.Mesh(geo, m);
+  mesh.position.set(...pos); mesh.castShadow = true; mesh.receiveShadow = true;
+  parent.add(mesh);
+  if (paint) brush.add(mesh, partOf(geo), { ...paint, key: `wayfarer-${name}` });
+  return mesh;
+}
+const pivot = (name, parent, pos) => { const g = new THREE.Group(); g.position.set(...pos); parent.add(g); rig[name] = g; return g; };
+{
+  const hips = pivot('hips', wayfarer, [0, 0.98, 0]);
+  const torso = pivot('torso', hips, [0, 0.05, 0]);
+  part('torso', new THREE.CapsuleGeometry(0.19, 0.38, 6, 14).scale(1, 1, 0.72), mat.coat, torso, [0, 0.3, 0]);
+  part('skirt', new THREE.CylinderGeometry(0.22, 0.36, 0.62, 18, 2, true), mat.coat, pivot('skirt', hips, [0, -0.05, 0]), [0, -0.3, 0], { scale: 1.6 });
+  part('satchel', new THREE.BoxGeometry(0.08, 0.22, 0.26), mat.leather, torso, [-0.24, 0.0, 0.02]);
+  part('strap', new THREE.TorusGeometry(0.3, 0.018, 6, 24).rotateY(Math.PI / 2).rotateX(0.75), mat.leather, torso, [0, 0.32, 0]);
+  const neck = pivot('neck', torso, [0, 0.62, 0]);
+  part('scarf', new THREE.TorusGeometry(0.11, 0.055, 10, 20).rotateX(Math.PI / 2), mat.scarf, neck, [0, 0.0, 0]);
+  part('scarftail', new THREE.BoxGeometry(0.1, 0.32, 0.035), mat.scarf, neck, [0.07, -0.18, 0.15]);
+  const head = pivot('head', neck, [0, 0.12, 0]);
+  part('head', new THREE.SphereGeometry(0.115, 20, 16).scale(0.92, 1.08, 1), mat.skin, head, [0, 0.1, 0.01], { scale: 1.2 });
+  part('nose', new THREE.ConeGeometry(0.022, 0.05, 8).rotateX(Math.PI / 2), mat.skin, head, [0, 0.09, 0.115], { scale: 1.2 });
+  part('brim', new THREE.CylinderGeometry(0.3, 0.3, 0.022, 28), mat.hat, head, [0, 0.19, 0], { scale: 1.4 });
+  part('crown', new THREE.CylinderGeometry(0.11, 0.135, 0.16, 20), mat.hat, head, [0, 0.27, 0], { scale: 1.4 });
+  part('band', new THREE.CylinderGeometry(0.137, 0.137, 0.035, 20, 1, true), mat.scarf, head, [0, 0.215, 0], { scale: 1.2 });
+  for (const s of [-1, 1]) {
+    const L = s < 0 ? 'L' : 'R';
+    const sh = pivot('shoulder' + L, torso, [s * 0.25, 0.52, 0]);
+    part('upper' + L, new THREE.CapsuleGeometry(0.065, 0.24, 4, 10), mat.coat, sh, [0, -0.17, 0]);
+    const el = pivot('elbow' + L, sh, [0, -0.33, 0]);
+    part('fore' + L, new THREE.CapsuleGeometry(0.055, 0.22, 4, 10), mat.coat, el, [0, -0.15, 0]);
+    const hand = pivot('hand' + L, el, [0, -0.31, 0]);
+    part('hand' + L, new THREE.SphereGeometry(0.048, 10, 8).scale(0.8, 1.1, 0.6), mat.skin, hand, [0, -0.02, 0], { scale: 1.2 });
+    const hp = pivot('hip' + L, hips, [s * 0.11, -0.02, 0]);
+    part('thigh' + L, new THREE.CapsuleGeometry(0.075, 0.3, 4, 10), mat.trousers, hp, [0, -0.2, 0]);
+    const kn = pivot('knee' + L, hp, [0, -0.44, 0]);
+    part('shin' + L, new THREE.CapsuleGeometry(0.06, 0.3, 4, 10), mat.trousers, kn, [0, -0.2, 0]);
+    part('boot' + L, new THREE.CapsuleGeometry(0.065, 0.12, 4, 10).rotateX(Math.PI / 2).scale(1, 0.9, 1), mat.boots, kn, [0, -0.44, 0.05]);
+  }
+  // the lantern, hanging from the right hand
+  const lan = pivot('lantern', rig.handR, [0, -0.05, 0]);
+  part('bail', new THREE.TorusGeometry(0.05, 0.006, 6, 16, Math.PI), mat.brass, lan, [0, -0.04, 0], { scale: 1 });
+  part('cap', new THREE.ConeGeometry(0.07, 0.06, 8), mat.brass, lan, [0, -0.1, 0], { scale: 1 });
+  part('glass', new THREE.CylinderGeometry(0.05, 0.05, 0.13, 8), mat.glass, lan, [0, -0.2, 0], { scale: 1 });
+  part('base', new THREE.CylinderGeometry(0.065, 0.06, 0.03, 8), mat.brass, lan, [0, -0.28, 0], { scale: 1 });
+  const glow = new THREE.PointLight(new THREE.Color().setRGB(1, 0.6, 0.28), 4, 14, 2);
+  glow.position.set(0, -0.2, 0); lan.add(glow);
+}
+scene.add(wayfarer);
+
+// ---- the wayfarer's state, the walk, the camera ---------------------------------
+const me = { x: 0, z: 2, y: height(0, 2), vy: 0, yaw: Math.PI, speed: 0, phase: 0, air: false, swing: 0 };
+const cam = { yaw: Math.PI + 0.35, pitch: 0.26, dist: 6.5 };
+function pose(dt) {
+  const v = me.speed, w = Math.min(1, v / 2.2), run = Math.max(0, Math.min(1, (v - 2.2) / 2.8));
+  const ph = me.phase, A = 0.45 * w + 0.3 * run;
+  for (const [L, s] of [['L', 1], ['R', -1]]) {
+    const p = ph + (s > 0 ? 0 : Math.PI);
+    rig['hip' + L].rotation.x = -Math.sin(p) * A - (me.air ? 0.6 : 0);
+    rig['knee' + L].rotation.x = Math.max(0, Math.sin(p + 1.3)) * (0.6 * w + 0.7 * run) + (me.air ? 0.9 : 0);
+    rig['shoulder' + L].rotation.x = Math.sin(p) * (0.35 * w + 0.35 * run) * (L === 'R' ? 0.45 : 1);
+    rig['shoulder' + L].rotation.z = s * (0.08 + 0.06 * run);
+    rig['elbow' + L].rotation.x = -(0.15 + 0.35 * w + 0.5 * run);
+  }
+  rig.hips.position.y = 0.98 - 0.03 * w + 0.035 * w * Math.cos(2 * ph);
+  rig.hips.rotation.y = 0.06 * w * Math.sin(ph);
+  rig.torso.rotation.x = 0.06 * w + 0.16 * run;
+  rig.torso.rotation.y = -0.08 * w * Math.sin(ph);
+  rig.skirt.rotation.x = -0.1 * w - 0.15 * run + 0.03 * Math.sin(2 * ph);
+  rig.head.rotation.x = -0.05 * w;
+  // the lantern swings as a pendulum driven by the hand
+  me.swingV = (me.swingV || 0) + dt * (-14 * Math.sin(me.swingA || 0) - 2 * (me.swingV || 0) + 3 * w * Math.cos(ph));
+  me.swingA = (me.swingA || 0) + dt * me.swingV;
+  rig.lantern.rotation.x = me.swingA - rig.shoulderR.rotation.x - rig.elbowR.rotation.x;
+}
+function place() {
+  wayfarer.position.set(me.x, me.y, me.z);
+  wayfarer.rotation.y = me.yaw;
+  const tx = me.x, ty = me.y + 1.45, tz = me.z;
+  const cp = Math.cos(cam.pitch);
+  let cx = tx + Math.sin(cam.yaw) * cp * cam.dist, cz = tz + Math.cos(cam.yaw) * cp * cam.dist, cy = ty + Math.sin(cam.pitch) * cam.dist;
+  cy = Math.max(cy, height(cx, cz) + 0.5);
+  camera.position.set(cx, cy, cz); camera.lookAt(tx, ty + 0.9, tz);     // the wayfarer low in the frame, the land ahead
+  sky.position.copy(camera.position);
+  sun.position.set(me.x + SUN.x * 110, me.y + SUN.y * 110, me.z + SUN.z * 110); sun.target.position.set(me.x, me.y, me.z);
+  brush.uniforms.uFocus.value = camera.position.distanceTo(wayfarer.position) + 0.5;
+  seen.set(me.x, me.y, me.z);
+}
+function blocked(x, z) {
+  if (Math.hypot(x, z) > WORLD_R || height(x, z) < -0.9) return true;
+  return obstacles.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r + 0.35);
+}
+function step(dt, input) {
+  const [ix, iz] = input.move;
+  const mag = Math.min(1, Math.hypot(ix, iz));
+  const target = mag * (input.run ? 5 : 2.2);
+  me.speed += (target - me.speed) * Math.min(1, dt * 6);
+  if (mag > 0.05) {
+    const want = Math.atan2(-ix, iz) + cam.yaw + Math.PI;                      // [right, forward], relative to where the camera looks
+    let d = want - me.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    me.yaw += d * Math.min(1, dt * 10);
+  }
+  const nx = me.x + Math.sin(me.yaw) * me.speed * dt, nz = me.z + Math.cos(me.yaw) * me.speed * dt;
+  if (!blocked(nx, nz)) { me.x = nx; me.z = nz; } else if (!blocked(nx, me.z)) me.x = nx; else if (!blocked(me.x, nz)) me.z = nz; else me.speed *= 0.5;
+  me.phase += me.speed * dt / (me.speed > 3 ? 1.9 : 1.4) * Math.PI * 2 * 0.5;
+  const g = height(me.x, me.z);
+  if (input.jump && !me.air) { me.vy = 4.6; me.air = true; }
+  if (me.air) { me.vy -= 12 * dt; me.y += me.vy * dt; if (me.y <= g) { me.y = g; me.air = false; me.vy = 0; } }
+  else me.y += (Math.max(g, -0.5) - me.y) * Math.min(1, dt * 20);
+  pose(dt);
+  place();
+}
+
+// ---- input ---------------------------------------------------------------------
+const keys = {};
+addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+const touch = { move: [0, 0], look: null, stick: null };
+let drag = null;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  renderer.domElement.setPointerCapture(e.pointerId);
+  if (e.pointerType === 'touch' && e.clientX < innerWidth / 2) touch.stick = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  else drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (touch.stick && e.pointerId === touch.stick.id) { touch.move = [(e.clientX - touch.stick.x) / 60, (e.clientY - touch.stick.y) / 60]; return; }
+  if (drag && e.pointerId === drag.id) {
+    cam.yaw -= (e.clientX - drag.x) * 0.006; cam.pitch = Math.max(-0.1, Math.min(1.1, cam.pitch + (e.clientY - drag.y) * 0.004));
+    drag.x = e.clientX; drag.y = e.clientY;
+  }
+});
+const up = (e) => { if (touch.stick && e.pointerId === touch.stick.id) { touch.stick = null; touch.move = [0, 0]; } if (drag && e.pointerId === drag.id) drag = null; };
+renderer.domElement.addEventListener('pointerup', up); renderer.domElement.addEventListener('pointercancel', up);
+addEventListener('wheel', (e) => { cam.dist = Math.max(2.5, Math.min(14, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
+function input() {
+  let x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  let z = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  if (touch.stick) { x = touch.move[0]; z = -touch.move[1]; }
+  return { move: [x, z], run: !!(keys.ShiftLeft || keys.ShiftRight), jump: !!keys.Space };
+}
+
+// ---- HUD -------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+for (const k of Object.keys(STYLES)) $('style').add(new Option(k, k, false, STYLES[k] === style));
+for (const k of ['picture', ...SHOW]) $('show').add(new Option(k, k, false, k === show));
+$('style').onchange = (e) => { style = STYLES[e.target.value]; brush.setStyle(style); };
+$('show').onchange = (e) => { show = e.target.value; };
+let fps = 0;
+function hud() { $('count').textContent = `${brush.stats.total.toLocaleString()} marks · ${fps.toFixed(0)} fps`; }
+
+// ---- go ------------------------------------------------------------------------
+pose(0); place();
+updateLOD(0, true);
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
+  step(dt, input());
+  updateLOD(6);
+  brush.tick(dt);
+  brush.render(show);
+  hud();
+  requestAnimationFrame(frame);
+}
+if (!still) requestAnimationFrame(frame);
+
+// for the harness: the wayfarer walks the path to the tower. brushAt(t) plays the walk on to t seconds
+// as the game would (marks re-placed and cross-fading as it goes), or starts over if t is earlier.
+let simT = -1, leg = 1;
+function autopilot(dt) {
+  while (leg < PATH.length - 1 && Math.hypot(PATH[leg][0] - me.x, PATH[leg][1] - me.z) < 3) leg++;
+  const [tx, tz] = PATH[leg], a = Math.atan2(tx - me.x, tz - me.z);
+  let d = (me.yaw + Math.PI + 0.35) - cam.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+  cam.yaw += d * Math.min(1, dt * 0.9);                                   // the camera follows, a little to the side
+  const rel = a - (cam.yaw + Math.PI), near = Math.hypot(tx - me.x, tz - me.z) > 1.5 ? 1 : 0;
+  step(dt, { move: [-Math.sin(rel) * near, Math.cos(rel) * near], run: false, jump: false });
+}
+window.brushAt = (t, sh = show) => {
+  const dt = 1 / 30;
+  if (simT < 0 || t < simT) {
+    Object.assign(me, { x: 0, z: 2, y: height(0, 2), vy: 0, yaw: Math.PI, speed: 0, phase: 0, air: false, swingA: 0, swingV: 0 });
+    cam.yaw = Math.PI + 0.35; leg = 1; simT = 0;
+    pose(0); place(); updateLOD(0, true); brush.tick(10);
+  }
+  while (simT + dt <= t + 1e-9) { autopilot(dt); updateLOD(1e9); brush.tick(dt); simT += dt; }
+  place();
+  brush.render(sh);
+  return brush.stats;
+};
+window.brush = { brush, stats: brush.stats, lod };
+window.brushReady = true;
+if (still) window.brushAt(+(q.get('t') || 0));
+  </script>
+</body>
+</html>

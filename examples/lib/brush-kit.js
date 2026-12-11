@@ -82,11 +82,17 @@ const GATE = { edge: 1, light: 2 };
 // ---- placing marks on surfaces ------------------------------------------
 
 /**
- * parts: [{ positions: Float32Array (xyz per vertex, carrier space), normals, index (or null),
- *           loose: { scale, last, stretch, turn, cover } (optional: a background painted bigger, longer, freer,
- *           thicker, and only up to pass `last`) }]
+ * parts: [{ positions: Float32Array (xyz per vertex, carrier space), normals, index (or null), opts }]
+ * opts (optional, per part): how this surface is painted against the style.
+ *   scale    mark size × (a background, or something far off, paints bigger)
+ *   first, last   the passes it gets (default 1 … 4)
+ *   stretch, cover, turn   length ×, coverage ×, extra jitter on the flow (radians)
+ *   flow     'fall' | 'contour' | 'any': overrides the pass's
+ *   brush    { speed: [mean, spread], stipple: …, … }: the material's own brush (foliage dabs, water sweeps)
+ *   field    (x, y, z) → [fx, fy, fz]: where the surface is flat, the way marks run (a flow field)
  * Returns per part, per surface pass (1…4), the marks packed for the GPU.
- * `H` is the subject's height (mark sizes are a share of it); `budget` scales every pass's count.
+ * `H` is the subject's height (mark sizes are a share of it); `budget` scales every pass's count, by making
+ * its marks bigger (coverage stays).
  * Marks are blue noise within a pass: a candidate is dropped if a mark of the same part,
  * facing the same way, is nearer than 0.7 of the spacing. Flow: 'fall' runs down the form
  * (the up axis projected onto the surface), 'contour' round it.
@@ -95,6 +101,7 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
   const rand = mulberry32(seed);
   const out = parts.map(() => []);
   // the area of each triangle, per part
+  const O = parts.map((p) => p.opts || p.loose || {});
   const tris = parts.map((p) => {
     const idx = p.index || Uint32Array.from({ length: p.positions.length / 3 }, (_, i) => i);
     const n = idx.length / 3, cum = new Float64Array(n);
@@ -113,9 +120,9 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
   style.passes.forEach((pass, L) => {
     if (L === 0) return;                                   // the block-in is the canvas's
     // each part's marks: its own size (a loose background paints bigger) and count
-    const ws = parts.map((p) => pass.size * H * (p.loose ? p.loose.scale : 1));
-    const asp = parts.map((p) => pass.aspect * (p.loose?.stretch ?? 1)), cov = parts.map((p) => pass.cover * (p.loose?.cover ?? 1));
-    const want = parts.map((p, i) => (p.loose && L > p.loose.last) ? 0 : budget * cov[i] * tris[i].total / (ws[i] * ws[i] * asp[i]));
+    const ws = O.map((o) => pass.size * H * (o.scale ?? 1) / Math.sqrt(budget * (o.budget ?? 1)));   // a smaller budget: fewer, bigger marks
+    const asp = O.map((o) => pass.aspect * (o.stretch ?? 1)), cov = O.map((o) => pass.cover * (o.cover ?? 1));
+    const want = O.map((o, i) => (L > (o.last ?? 4) || L < (o.first ?? 1)) ? 0 : cov[i] * tris[i].total / (ws[i] * ws[i] * asp[i]));
     const sum = want.reduce((a, b) => a + b, 0);
     if (!sum) return;
     const target = Math.min(maxPerPass, Math.round(sum));
@@ -159,16 +166,20 @@ export function placeMarks(parts, style, { H = 1, seed = 7, budget = 1, up = [0,
       (grid.get(k0) || grid.set(k0, []).get(k0)).push([pi, cp[0], cp[1], cp[2], cn[0], cn[1], cn[2]]);
       n++;
       // the form's flow here
-      const flowKind = pass.flow === 'any' ? (rand() < 0.5 ? 'fall' : 'contour') : pass.flow;
+      const fk = O[pi].flow || pass.flow, flowKind = fk === 'any' ? (rand() < 0.5 ? 'fall' : 'contour') : fk;
       const ud = up[0] * cn[0] + up[1] * cn[1] + up[2] * cn[2];
       let f = [up[0] - cn[0] * ud, up[1] - cn[1] * ud, up[2] - cn[2] * ud];         // down the form
-      if (Math.hypot(...f) < 0.15) f = [1 - cn[0] * cn[0], -cn[0] * cn[1], -cn[0] * cn[2]];   // a flat top: any way across
+      if (O[pi].field && Math.hypot(...f) < 0.5) {         // flat ground: the page's own flow field (wind in the grass)
+        const v = O[pi].field(cp[0], cp[1], cp[2]), d = v[0] * cn[0] + v[1] * cn[1] + v[2] * cn[2];
+        f = [v[0] - cn[0] * d, v[1] - cn[1] * d, v[2] - cn[2] * d];
+      } else if (Math.hypot(...f) < 0.15) f = [1 - cn[0] * cn[0], -cn[0] * cn[1], -cn[0] * cn[2]];   // a flat top: any way across
       if (flowKind === 'contour') f = [cn[1] * f[2] - cn[2] * f[1], cn[2] * f[0] - cn[0] * f[2], cn[0] * f[1] - cn[1] * f[0]];
       let fl = Math.hypot(...f) || 1; f = f.map((q) => q / fl);
-      const ang = (rand() - 0.5) * (pass.turn + (p.loose?.turn ?? 0));   // turn in the tangent plane
+      const ang = (rand() - 0.5) * (pass.turn + (O[pi].turn ?? 0));     // turn in the tangent plane
       const g = [cn[1] * f[2] - cn[2] * f[1], cn[2] * f[0] - cn[0] * f[2], cn[0] * f[1] - cn[1] * f[0]];
       f = [f[0] * Math.cos(ang) + g[0] * Math.sin(ang), f[1] * Math.cos(ang) + g[1] * Math.sin(ang), f[2] * Math.cos(ang) + g[2] * Math.sin(ang)];
-      const j = (k) => { const [m, s] = pass.brush[k]; return m + (rand() * 2 - 1) * s; };
+      const own = O[pi].brush;
+      const j = (k) => { const [m, s] = (own && own[k]) || pass.brush[k]; return m + (rand() * 2 - 1) * s; };
       const sz = 0.75 + 0.5 * rand();
       const sd = rand(), sign = rand() < 0.5 ? -1 : 1;
       const o = bufs[pi];
@@ -320,7 +331,8 @@ void main() {
   vP = vec4(clamp(aP.x * uK1.z, 0.0, 1.0) * fat, clamp(aP.y * uK1.w, 0.0, 1.0), soft, seed);
   vData = vec4(opac, contrast, Y, pass);
   vRaw = vec4(aT.x + uK0.z, amt, coc, gate);
-  vZ = screen ? vec2(0.0) : vec2(depth, aF.w * uK0.x * 0.6 + 0.015 * depth);
+  float dist = screen ? 0.0 : length((viewMatrix * modelMatrix * vec4(aA.xyz, 1.0)).xyz);   // along its ray, not view depth
+  vZ = screen ? vec2(0.0) : vec2(dist, aF.w * uK0.x * 0.6 + 0.015 * dist);
 }`;
 
 const FRAG = /* glsl */`
@@ -328,9 +340,11 @@ const FRAG = /* glsl */`
 uniform sampler2D uDepth;
 uniform vec2 uRes;
 uniform float uNear, uFar;
+uniform vec2 uProj;        // the projection's x and y scale: a pixel's ray
 uniform vec3 uGallery;     // the light on the canvas itself (relief)
 uniform float uRelief;
 uniform int uShow;         // 0 paint; else one value as false colour (see SHOW)
+uniform float uFade;       // this carrier's marks coming in or going (1: fully there)
 varying vec2 vST;
 varying vec3 vCol;
 varying vec4 vB, vP, vData, vRaw;
@@ -367,11 +381,12 @@ void main() {
   float ridge = vnoise((v + 0.65) * nb * 2.3 + seed * 17.0);
   float h = imp * mask * (0.55 + 0.45 * ridge + 0.6 * smoothstep(0.7, 1.0, s) * (1.0 - stip));
   vec2 gh = vec2(dFdx(h), dFdy(h)) * uRelief * 6.0;
-  float a = mask * vData.x;
+  float a = mask * vData.x * uFade;
   // edge control: where the picture shows another surface, a found edge stops the mark;
   // a lost one lets it spill over (by its softness). Nothing paints over what is in front of it.
   if (vZ.x > 0.0) {
-    float z = -perspectiveDepthToViewZ(texture(uDepth, gl_FragCoord.xy / uRes).r, uNear, uFar);
+    vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
+    float z = -perspectiveDepthToViewZ(texture(uDepth, gl_FragCoord.xy / uRes).r, uNear, uFar) * length(vec3(ndc / uProj, 1.0));
     float off = smoothstep(vZ.y, 2.0 * vZ.y, abs(z - vZ.x));
     a *= z < vZ.x ? 1.0 - off : mix(1.0, 0.85 * smoothstep(0.15, 0.8, vP.z), off);
   }
@@ -412,12 +427,18 @@ void main() {
 // ---- three.js -------------------------------------------------------------
 
 /**
- * createBrushwork(THREE, { renderer, scene, camera, carriers, style, H, budget, focus, aperture })
- * carriers: [{ object, part }] — the meshes marks ride on (a mark's anchor is in object's space).
- * Each frame: render(scene) into the picture (colour with mips + depth), then paint.
- * Source meshes stay on layer 0; brushwork lives on layer 1.
+ * createBrushwork(THREE, { renderer, scene, camera, style, H, budget, focus, aperture, carriers })
+ * The picture is the scene on layer 0 (render target: colour with mips + depth); the brushwork lives on
+ * layer 1. Marks ride on carriers, added and removed at any time:
+ *
+ *   const h = brush.add(object, part, opts)   // part: { positions, normals, index } in object's space;
+ *                                             // opts: see placeMarks, plus key (identical carriers with
+ *                                             // the same key share one placement) and fade (seconds)
+ *   h.remove()                                 // fades out, then goes
+ *
+ * `carriers: [{ object, part }]` adds those at the start.
  */
-export function createBrushwork(THREE, { renderer, scene, camera, carriers, style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7 }) {
+export function createBrushwork(THREE, { renderer, scene, camera, carriers = [], style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7 }) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const ref = new THREE.WebGLRenderTarget(size.x, size.y, {
     type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
@@ -430,7 +451,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers, styl
     uRes: { value: size.clone() }, uNear: { value: camera.near }, uFar: { value: camera.far },
     uFocalPx: { value: 1 }, uFocus: { value: focus }, uAperture: { value: aperture }, uFollow: { value: style.follow }, uLean: { value: style.lean ?? 0.8 },
     uK0: { value: new THREE.Vector3(1, 1, 0) }, uK1: { value: new THREE.Vector4(1, 1, 1, 1) }, uK2: { value: new THREE.Vector4(1, 1, 1, 1) },
-    uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 },
+    uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 }, uFade: { value: 1 }, uProj: { value: new THREE.Vector2(1, 1) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader: VERT, fragmentShader: FRAG,
@@ -444,50 +465,113 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers, styl
   });
   const canvas = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), canvasMat);
   canvas.frustumCulled = false; canvas.renderOrder = -10; canvas.layers.set(1);
+  scene.add(canvas);
 
-  const meshes = [];
   const geomOf = (m) => {
     const g = new THREE.InstancedBufferGeometry();
-    g.index = quad.index; g.setAttribute('position', quad.getAttribute('position'));
+    // its own attribute objects (over the shared arrays): disposing one geometry must not delete another's buffers
+    g.setIndex(new THREE.BufferAttribute(quad.index.array, 1)); g.setAttribute('position', new THREE.BufferAttribute(quad.getAttribute('position').array, 3));
     for (const [k, a] of [['aA', m.A], ['aN', m.N], ['aF', m.F], ['aB', m.B], ['aP', m.P], ['aT', m.T]]) g.setAttribute(k, new THREE.InstancedBufferAttribute(a, 4));
     g.instanceCount = m.count;
     return g;
   };
-  const stats = { passes: [0, 0, 0, 0, 0], total: 0 };
-  function build(st, aspect) {
-    for (const m of meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); }
-    meshes.length = 0;
-    const block = blockInMarks(st, aspect, { seed: seed + 4, budget: Math.sqrt(budget) });
-    const bm = new THREE.Mesh(geomOf(block), material);
-    bm.frustumCulled = false; bm.renderOrder = 0; bm.layers.set(1);
-    scene.add(bm); meshes.push(bm);
-    stats.passes = [block.count, 0, 0, 0, 0];
-    const parts = carriers.map((c) => c.part);
-    const placed = placeMarks(parts, st, { H, seed, budget });
-    placed.forEach((byPass, pi) => byPass.forEach((m, L) => {
-      if (!m || !m.count) return;
-      const mesh = new THREE.Mesh(geomOf(m), material);
+  const stats = { passes: [0, 0, 0, 0, 0], total: 0, carriers: 0 };
+  const cache = new Map();                           // key → { geoms: [[pass, geometry, count]], users }
+  const handles = new Set();
+  let block = null, clock = 0;
+  function fadeHook(mesh, h) {
+    mesh.onBeforeRender = () => {
+      const f = h.fade();
+      if (f !== uniforms.uFade.value) { uniforms.uFade.value = f; material.uniformsNeedUpdate = true; }
+    };
+  }
+  function placeFor(part, opts) {
+    const k = opts.key;
+    if (k && cache.has(k)) { const c = cache.get(k); c.users++; return c; }
+    const placed = placeMarks([{ ...part, opts }], style, { H, seed: opts.seed ?? seed, budget })[0];
+    const c = { key: k, users: 1, geoms: placed.map((m, L) => (m && m.count ? [L, geomOf(m), m.count] : null)).filter(Boolean) };
+    if (k) cache.set(k, c);
+    return c;
+  }
+  function release(c) {
+    if (--c.users > 0) return;
+    for (const [, g] of c.geoms) g.dispose();
+    if (c.key) cache.delete(c.key);
+  }
+  function count(c, sign) { for (const [L, , n] of c.geoms) stats.passes[L] += sign * n; stats.total = stats.passes.reduce((a, b) => a + b, 0); stats.carriers += sign; }
+  function attach(h) {
+    h.placed = placeFor(h.part, h.opts);
+    h.meshes = h.placed.geoms.map(([L, g]) => {
+      const mesh = new THREE.Mesh(g, material);
       mesh.frustumCulled = false; mesh.renderOrder = L; mesh.layers.set(1);
-      carriers[pi].object.add(mesh); meshes.push(mesh);
-      stats.passes[L] += m.count;
-    }));
-    stats.total = stats.passes.reduce((a, b) => a + b, 0);
+      fadeHook(mesh, h);
+      h.object.add(mesh);
+      return mesh;
+    });
+    count(h.placed, 1);
+  }
+  function detach(h) {
+    for (const m of h.meshes) m.parent && m.parent.remove(m);
+    count(h.placed, -1); release(h.placed);
+    h.meshes = [];
+  }
+  function add(object, part, opts = {}) {
+    const fadeIn = opts.fade ?? 0;
+    const h = {
+      object, part, opts, born: clock, dying: null, meshes: [],
+      fade() {
+        const a = fadeIn > 0 ? Math.min(1, (clock - h.born) / fadeIn) : 1;
+        const b = h.dying === null ? 1 : Math.max(0, 1 - (clock - h.dying) / (opts.fade || 1e-6));
+        return Math.min(a, b);
+      },
+      remove(now = false) {
+        if (!handles.has(h)) return;
+        if (now || !opts.fade) { handles.delete(h); detach(h); } else if (h.dying === null) h.dying = clock;
+      },
+    };
+    handles.add(h); attach(h);
+    return h;
+  }
+  function buildBlock(st) {
+    if (block) { scene.remove(block); block.geometry.dispose(); stats.passes[0] = 0; }
+    const m = blockInMarks(st, size.x / size.y, { seed: seed + 4, budget: Math.sqrt(budget) });
+    block = new THREE.Mesh(geomOf(m), material);
+    block.frustumCulled = false; block.renderOrder = 0; block.layers.set(1);
+    block.onBeforeRender = () => { if (uniforms.uFade.value !== 1) { uniforms.uFade.value = 1; material.uniformsNeedUpdate = true; } };
+    scene.add(block);
+    stats.passes[0] = m.count; stats.total = stats.passes.reduce((a, b) => a + b, 0);
+  }
+  function setLook(st) {
     canvasMat.uniforms.uGround.value.setRGB(...st.ground);
     uniforms.uGallery.value.set(...st.gallery).normalize();
     uniforms.uRelief.value = st.relief; uniforms.uFollow.value = st.follow; uniforms.uLean.value = st.lean ?? 0.8;
   }
-  build(style, size.x / size.y);
-  scene.add(canvas);
+  buildBlock(style); setLook(style);
+  for (const c of carriers) add(c.object, c.part, c.opts || c.part.loose || {});
 
   return {
-    uniforms, stats, ref, meshes,
-    setStyle(st) { style = st; build(st, size.x / size.y); },
+    uniforms, stats, ref, add,
+    get style() { return style; },
+    /** A new style: every carrier is placed again. */
+    setStyle(st) {
+      style = st;
+      const hs = [...handles];
+      for (const h of hs) detach(h);
+      for (const h of hs) { if (h.dying !== null) handles.delete(h); else attach(h); }
+      buildBlock(st); setLook(st);
+    },
+    /** Advance the clock fades run on (seconds); drops carriers that have faded out. */
+    tick(dt) {
+      clock += dt;
+      for (const h of handles) if (h.dying !== null && h.fade() <= 0) { handles.delete(h); detach(h); }
+    },
     /** The picture, then the painting. `show`: 'paint', 'picture', or a SHOW name. */
     render(show = 'paint') {
       renderer.getDrawingBufferSize(size);
-      if (ref.width !== size.x || ref.height !== size.y) { ref.setSize(size.x, size.y); uniforms.uRes.value.copy(size); }
+      if (ref.width !== size.x || ref.height !== size.y) { ref.setSize(size.x, size.y); uniforms.uRes.value.copy(size); buildBlock(style); }
       uniforms.uNear.value = camera.near; uniforms.uFar.value = camera.far;
       uniforms.uFocalPx.value = 0.5 * size.y / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      uniforms.uProj.value.set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
       camera.layers.set(0);
       if (show === 'picture') { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
       const bg = scene.background;
@@ -495,9 +579,11 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers, styl
       renderer.setRenderTarget(null);
       uniforms.uShow.value = Math.max(0, SHOW.indexOf(show));
       scene.background = null;
+      const sm = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;    // the painting casts nothing
       camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0);
+      renderer.shadowMap.autoUpdate = sm;
       scene.background = bg;
     },
-    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); for (const m of meshes) m.geometry.dispose(); },
+    dispose() { ref.dispose(); material.dispose(); canvasMat.dispose(); for (const h of [...handles]) h.remove(true); if (block) block.geometry.dispose(); },
   };
 }
