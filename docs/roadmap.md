@@ -1207,6 +1207,12 @@
       lantern); planted feet by two-bone IK, on slopes too; cloth on springs;
       a head that looks at the animals; a lantern held up at night; a brush per
       material; six coats.
+- [x] **A film** (`examples/brushwork-koi.html`, `tools/film/`): "Koi: a year
+      at the pond", 138 s. The picture is laid pass by pass at the start and
+      lifted at the end (`brush.setLaid`); four seasons at four times of day;
+      every frame a function of the time, so it renders in parallel
+      (`capture.mjs`); synthesised sound (`koi-score.mjs`); lettering and
+      encode (`koi-film.sh`).
 - [x] **A valley that runs itself, painted** (`?replay=`, `lib/civ-replay.js`):
       a history from project-synapse's civ-world (six villages, beliefs with
       their sources, customs, a stranger) played season by season in the

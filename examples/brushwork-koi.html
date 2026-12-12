@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Koi: a year at the pond</title>
+  <!--
+    brushwork-koi.html: a year at a koi pond in a little over two minutes, painted live in brush marks
+    (examples/lib/brush-kit.js, docs/brush-mark.md). A film more than a toy: everything is a function of the
+    time, so any frame can be painted by itself (window.koiAt(t)), and the page plays it through otherwise.
+
+    The picture begins as a bare toned canvas and is laid in pass by pass (brush.setLaid) while the fish are
+    already swimming under it: block-in, masses, modelling, drawing, lights. Then the year goes round, and
+    the day with it: a spring dawn with mist and cherry petals, a summer noon with the lilies opening and
+    light netted on the bottom, an autumn afternoon that turns to rain, a winter night with snow, a lit stone
+    lantern and the moon on the water. At the end the passes are lifted off again, down to the canvas.
+
+    What is in it: eleven koi (each a chain of rigid parts on a path, with a travelling bend), lily pads and
+    four lilies, a cherry bough, rocks, reeds, a stone lantern, a hedge; petals, leaves and snow, each a dab;
+    water as a clear surface over a tinted depth, with ripples, rain rings and the rings fish leave.
+
+      ?style=oil        oil | divisionist | sketch
+      &budget=1         marks × (fewer, bigger marks below 1)
+      &w=1920&h=1080    a fixed canvas (otherwise the window)
+      &still            no playback: window.koiAt(t, show) paints the frame at t seconds
+      &t=20             where playback starts
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e7e0d4; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 12px; bottom: 12px; right: 12px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 8px;
+      background: rgba(22,16,10,.6); border: 1px solid rgba(255,230,200,.12); }
+    #hud button { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+    #hud input { flex: 1; accent-color: #e9c58f; }
+    #when { min-width: 13em; font-variant-numeric: tabular-nums; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud"><button id="play">pause</button><span id="when">—</span><input id="scrub" type="range" min="0" max="138" step="0.05" value="0" aria-label="time"></div>
+  <script type="module">
+import * as THREE from 'three';
+import { createBrushwork, STYLES, mulberry32 } from './lib/brush-kit.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+const FIXED = q.get('w') ? [+q.get('w'), +(q.get('h') || 1080)] : null;
+const BUDGET = +(q.get('budget') || 1);
+const DUR = 138;
+
+// ---- small tools ---------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2, RAD = Math.PI / 180;
+/** A value keyed along x: [[x0, v0], [x1, v1], …], numbers or arrays, eased between. */
+function key(x, ks) {
+  if (x <= ks[0][0]) return ks[0][1];
+  for (let i = 1; i < ks.length; i++) if (x <= ks[i][0]) {
+    const [xa, a] = ks[i - 1], [xb, b] = ks[i], t = smooth(xa, xb, x);
+    return Array.isArray(a) ? a.map((v, k) => lerp(v, b[k], t)) : lerp(a, b, t);
+  }
+  return ks[ks.length - 1][1];
+}
+const h2 = (x, y, s = 0) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+function vnoise(x, y, s = 0) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return lerp(lerp(h2(xi, yi, s), h2(xi + 1, yi, s), u), lerp(h2(xi, yi + 1, s), h2(xi + 1, yi + 1, s), u), v);
+}
+const fbm = (x, y, s = 0) => (vnoise(x, y, s) + 0.5 * vnoise(x * 2.1, y * 2.1, s + 1) + 0.25 * vnoise(x * 4.3, y * 4.3, s + 2)) / 1.75;
+
+// ---- the year: the time of the film → the season (0 spring … 4 the end of winter) ------------------
+const YEAR = [[0, 0.05], [14, 0.3], [40, 1], [70, 2], [100, 3], [128, 4], [DUR, 4]];
+function yearAt(t) {
+  for (let i = 1; i < YEAR.length; i++) if (t <= YEAR[i][0]) return lerp(YEAR[i - 1][1], YEAR[i][1], clamp((t - YEAR[i - 1][0]) / (YEAR[i][0] - YEAR[i - 1][0])));
+  return 4;
+}
+const SEASON = ['spring', 'summer', 'autumn', 'winter'];
+
+// ---- the pond ------------------------------------------------------------------
+const pondR = (th) => 3.1 + 0.35 * Math.sin(2 * th + 0.6) + 0.22 * Math.sin(3 * th - 1.0);
+/** How far inside the water's edge (> 0 in the water). */
+const inside = (x, z) => { const qx = x / 1.5; return pondR(Math.atan2(z, qx)) - Math.hypot(qx, z); };
+/** A point on the edge at `deg` (−90 the far bank, 180 the left), `out` beyond it. */
+const edge = (deg, out = 0) => { const th = deg * RAD, r = pondR(th) + out; return [1.5 * r * Math.cos(th), r * Math.sin(th)]; };
+function floorY(x, z) {
+  const m = inside(x, z);
+  if (m > 0) return -0.98 * Math.pow(smooth(0, 1.0, m), 0.8) + 0.05 * (vnoise(x * 1.3, z * 1.3, 3) - 0.5) * smooth(0, 0.5, m);
+  return 0.03 + 0.32 * smooth(0, 2.6, -m) + 0.07 * (vnoise(x * 0.9, z * 0.9, 5) - 0.5) * smooth(0, 0.6, -m);
+}
+
+// ---- renderer, scene, light -----------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(FIXED ? 1 : Math.min(1.5, devicePixelRatio));
+renderer.setSize(...(FIXED || [innerWidth, innerHeight]));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color();
+const aspect = FIXED ? FIXED[0] / FIXED[1] : innerWidth / innerHeight;
+const camera = new THREE.PerspectiveCamera(35, aspect, 0.2, 120);
+
+const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
+Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 9, bottom: -9, near: 1, far: 60 });
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 0.7);
+scene.add(hemi);
+
+// ---- the brushwork ----------------------------------------------------------------
+const style = STYLES[q.get('style')] || STYLES.oil;
+const brush = createBrushwork(THREE, { renderer, scene, camera, style, H: 4, budget: BUDGET, focus: 7, aperture: 0.003, segments: +(q.get('segments') || 4), vision: { gaze: [0, -0.05, 0.9, 0.95], field: 0.6 },
+  air: q.get('air') === '0' ? null : { visibility: 200, humidity: 0.8, dust: 0.2, sun: [0, 1, 0] } });
+const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
+const paint = (mesh, opts = {}) => brush.add(mesh, partOf(mesh.geometry), opts);
+// each material's own brush
+const WATER = { speed: [0.8, 0.12], texture: [0.35, 0.15], impasto: [0.18, 0.1], curve: [0.08, 0.08], blend: [0.12, 0.06] };
+const SCALE = { speed: [0.55, 0.15], texture: [0.4, 0.15], impasto: [0.5, 0.15], curve: [0.2, 0.15] };
+const LEAF = { speed: [0.35, 0.15], texture: [0.55, 0.2], impasto: [0.5, 0.2], stipple: [0.25, 0.2], curve: [0.3, 0.25] };
+const MOSS = { speed: [0.25, 0.15], texture: [0.65, 0.2], impasto: [0.4, 0.2], stipple: [0.5, 0.25], tone: [0, 0.2], blend: [0.14, 0.08] };
+const STONE = { speed: [0.3, 0.15], texture: [0.85, 0.1], impasto: [0.45, 0.15], curve: [0.05, 0.05] };
+const BLADE = { speed: [0.8, 0.15], texture: [0.7, 0.15], impasto: [0.3, 0.15], curve: [0.3, 0.2] };
+const DAB = { speed: [0.3, 0.15], texture: [0.4, 0.2], impasto: [0.8, 0.15], curve: [0.2, 0.2], opacity: [0.97, 0.03] };
+
+// ---- what every surface shares: under the water a tint with depth and the light's net; above it, wet and snow
+const WU = { uTimeW: { value: 0 }, uTint: { value: new THREE.Color() }, uTurbid: { value: 1.2 }, uCaus: { value: 0.5 }, uSnow: { value: 0 }, uWet: { value: 0 } };
+const WORLD_GLSL = /* glsl */`
+uniform float uTimeW, uTurbid, uCaus, uSnow, uWet; uniform vec3 uTint; varying vec3 vWP; varying vec3 vWN;
+float caus(vec2 p, float t) {
+  vec2 q = p + 0.35 * vec2(sin(p.y * 1.7 + t * 0.9), cos(p.x * 1.5 - t * 0.8));
+  float a = sin(q.x * 3.1 + t) * sin(q.y * 2.9 - t * 0.7);
+  q = p * 1.7 + 0.4 * vec2(cos(p.y * 2.3 - t * 1.1), sin(p.x * 2.1 + t * 0.6));
+  float b = sin(q.x * 2.7 - t * 0.8) * sin(q.y * 3.3 + t * 0.9);
+  return pow(1.0 - min(1.0, abs(a + b) * 1.2), 5.0);
+}
+float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`;
+const WORLD_APPLY = /* glsl */`
+{
+  float dpt = max(0.0, -vWP.y);
+  if (dpt > 0.0) {
+    diffuseColor.rgb *= 1.0 + uCaus * min(0.75, caus(vWP.xz * 2.4, uTimeW) * 2.0 - 0.3) * smoothstep(0.0, 0.08, dpt) * exp(-dpt * 0.7);
+    diffuseColor.rgb = mix(diffuseColor.rgb, uTint, 1.0 - exp(-uTurbid * TINT_K * dpt));
+  } else {
+    diffuseColor.rgb *= 1.0 - 0.35 * uWet;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.93),
+      uSnow * smoothstep(0.2, 0.7, vWN.y) * smoothstep(0.015, 0.06, vWP.y) * (0.78 + 0.22 * hsh(floor(vWP.xz * 14.0))));
+  }
+}`;
+function world(mat, tint = 1) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, WU);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n#define TINT_K ${tint.toFixed(2)}\n` + WORLD_GLSL)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + WORLD_APPLY);
+  };
+  return mat;
+}
+const M = (c, o = {}) => world(new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...c), roughness: 0.9, ...o }));
+const VC = (o = {}, tint = 1) => world(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...o }), tint);
+const shade = (m, cast = true) => { m.castShadow = cast; m.receiveShadow = true; return m; };
+
+// ---- geometry helpers --------------------------------------------------------------
+/** Both faces of a thin thing (a fin, a petal, a blade), each with its own normal: marks only sit on a face that looks at the eye. */
+function twoSided(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo, P = g.getAttribute('position').array, N = g.getAttribute('normal').array, C = g.getAttribute('color')?.array;
+  const n = P.length, P2 = new Float32Array(n * 2), N2 = new Float32Array(n * 2), C2 = C ? new Float32Array(n * 2) : null;
+  P2.set(P); N2.set(N); if (C) C2.set(C);
+  for (let t = 0; t < n; t += 9) for (let k = 0; k < 3; k++) {
+    const src = t + [0, 2, 1][k] * 3, dst = n + t + k * 3;
+    for (let c = 0; c < 3; c++) { P2[dst + c] = P[src + c]; N2[dst + c] = -N[src + c]; if (C) C2[dst + c] = C[src + c]; }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(P2, 3)); out.setAttribute('normal', new THREE.BufferAttribute(N2, 3));
+  if (C) out.setAttribute('color', new THREE.BufferAttribute(C2, 3));
+  return out;
+}
+/** A grid of rows × cols points → an indexed surface. at(i, j) → [x, y, z]; colour(i, j) → [r, g, b] (optional). */
+function surface(rows, cols, at, colour) {
+  const P = [], C = [], I = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { P.push(...at(i, j)); if (colour) C.push(...colour(i, j)); }
+  for (let i = 0; i < rows - 1; i++) for (let j = 0; j < cols - 1; j++) { const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1; I.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  if (colour) g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setIndex(I); g.computeVertexNormals();
+  return g;
+}
+/** A tube round a line of points, its radius given at each. */
+function tube(pts, radii, sides = 7) {
+  const up = new THREE.Vector3(0, 1, 0), T = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3();
+  const g = surface(pts.length, sides + 1, (i, j) => {
+    T.copy(pts[Math.min(i + 1, pts.length - 1)]).sub(pts[Math.max(i - 1, 0)]).normalize();
+    A.crossVectors(T, Math.abs(T.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up).normalize(); B.crossVectors(T, A);
+    const a = (j / sides) * TAU, r = radii[i];
+    return [pts[i].x + (A.x * Math.cos(a) + B.x * Math.sin(a)) * r, pts[i].y + (A.y * Math.cos(a) + B.y * Math.sin(a)) * r, pts[i].z + (A.z * Math.cos(a) + B.z * Math.sin(a)) * r];
+  });
+  return outward(g, pts);
+}
+/** Make a closed-ish surface's normals face away from its axis (flip the winding if they don't). */
+function outward(g, axis) {
+  const P = g.getAttribute('position'), N = g.getAttribute('normal');
+  let dot = 0; const c = new THREE.Vector3();
+  if (axis) c.copy(axis[Math.floor(axis.length / 2)]); else { g.computeBoundingBox(); g.boundingBox.getCenter(c); }
+  for (let i = 0; i < P.count; i += 3) dot += (P.getX(i) - c.x) * N.getX(i) + (P.getY(i) - c.y) * N.getY(i) + (P.getZ(i) - c.z) * N.getZ(i);
+  if (dot < 0) { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.computeVertexNormals(); }
+  return g;
+}
+
+// ---- the bottom and the bank (one surface: under water it is tinted by the depth) ------------------
+const floorGeo = new THREE.PlaneGeometry(28, 15.5, 200, 110).rotateX(-Math.PI / 2).translate(0, 0, -1.25);
+{
+  const P = floorGeo.getAttribute('position'), C = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), z = P.getZ(i), m = inside(x, z);
+    P.setY(i, floorY(x, z));
+    let c;
+    if (m > -0.05) {                                            // the bed: sand and silt, pebbles in the shallows, weed
+      const n = fbm(x * 0.7, z * 0.7, 11), p = vnoise(x * 6, z * 6, 12);
+      c = [lerp(0.16, 0.33, n), lerp(0.16, 0.3, n), lerp(0.11, 0.2, n)];
+      if (p > 0.62) c = c.map((v, k) => v * (0.55 + 0.9 * h2(Math.floor(x * 6), Math.floor(z * 6), k * 0 + 13)));
+      const weed = smooth(0.55, 0.7, fbm(x * 0.45 + 7, z * 0.45, 14));
+      c = [lerp(c[0], 0.1, weed), lerp(c[1], 0.22, weed), lerp(c[2], 0.08, weed)];
+    } else {                                                    // the bank: gravel at the edge, then moss
+      const n = fbm(x * 0.8, z * 0.8, 21), g = smooth(0.7, 0.1, -m) * (0.5 + 0.5 * vnoise(x * 5, z * 5, 22));
+      c = [lerp(0.1, 0.2, n), lerp(0.2, 0.3, n), lerp(0.05, 0.09, n)];
+      c = [lerp(c[0], 0.34, g), lerp(c[1], 0.31, g), lerp(c[2], 0.26, g)];
+    }
+    C.set(c, i * 3);
+  }
+  floorGeo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  floorGeo.computeVertexNormals();
+}
+const floor = shade(new THREE.Mesh(floorGeo, VC({ roughness: 1 })), false);
+scene.add(floor);
+{
+  // two carriers on the one surface: the bed painted like water (long strokes round the pond), the bank dabbed
+  const I = floorGeo.index.array, P = floorGeo.getAttribute('position'), wet = [], dry = [];
+  for (let t = 0; t < I.length; t += 3) {
+    const x = (P.getX(I[t]) + P.getX(I[t + 1]) + P.getX(I[t + 2])) / 3, z = (P.getZ(I[t]) + P.getZ(I[t + 1]) + P.getZ(I[t + 2])) / 3, m = inside(x, z);
+    if (m > 0) wet.push(I[t], I[t + 1], I[t + 2]); else if (z < 3.8 && z > -7.2 && Math.abs(x) < 9.5) dry.push(I[t], I[t + 1], I[t + 2]);
+  }
+  const part = partOf(floorGeo);
+  const round = (x, y, z) => { const e = 0.05, gx = inside(x + e, z) - inside(x - e, z), gz = inside(x, z + e) - inside(x, z - e), l = Math.hypot(gx, gz) || 1; return [-gz / l, 0, gx / l]; };
+  // (the bed's drawing and lights are fewer and broader than its masses: they are what costs)
+  brush.add(floor, { ...part, index: Uint32Array.from(wet) }, { brush: WATER, scale: 1.3, stretch: 1.3, field: round, refine: 0.8, last: 2 });
+  brush.add(floor, { ...part, index: Uint32Array.from(wet) }, { brush: WATER, scale: 1.7, stretch: 1.5, field: round, refine: 0.8, first: 3 });
+  brush.add(floor, { ...part, index: Uint32Array.from(dry) }, { brush: MOSS, scale: 2.0, last: 2 });
+}
+
+// ---- the water's surface: clear from above, the sky in it at a low angle; ripples, rain, rings ------
+const SU = {
+  uTime: WU.uTimeW, uRain: { value: 0 }, uGlint: { value: 1 }, uCalm: { value: 1 },
+  uSky: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uLight: { value: new THREE.Color() }, uLightDir: { value: new THREE.Vector3(0, 1, 0) },
+  uLamp: { value: new THREE.Vector3() }, uLampCol: { value: new THREE.Color() }, uRing: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -99, 0)) },
+};
+const surfaceMat = new THREE.ShaderMaterial({
+  uniforms: SU, transparent: true, depthWrite: false,
+  vertexShader: /* glsl */`varying vec3 vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: /* glsl */`
+uniform float uTime, uRain, uGlint, uCalm; uniform vec3 uSky, uZen, uLight, uLightDir, uLamp, uLampCol; uniform vec4 uRing[4];
+varying vec3 vP;
+float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec2 h22(vec2 p) { return vec2(h1(p), h1(p + 19.19)); }
+float wave(vec2 p, float t) {                                   // ripples from several sides, on a slow swell that bends them
+  vec2 q = p + 0.4 * vec2(sin(p.y * 0.83 + t * 0.37), cos(p.x * 0.71 - t * 0.29));
+  return 0.4 * sin(q.x * 2.1 + t * 1.3) * sin(q.y * 1.7 - t * 1.1) + 0.2 * sin(dot(q, vec2(4.1, -3.2)) + t * 2.1) + 0.18 * sin(dot(q, vec2(-2.3, 5.4)) - t * 1.7)
+    + 0.12 * sin(dot(q, vec2(8.3, 6.1)) + t * 3.0) + 0.1 * sin(dot(q, vec2(-9.1, 7.7)) - t * 2.6);
+}
+float rain(vec2 p, float t, float amt) {                        // rings where drops fall, a cell each, each in its own time
+  float cs = 0.42, sum = 0.0; vec2 c = floor(p / cs);
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+    vec2 cell = c + vec2(float(i), float(j));
+    float period = 1.0 + 1.0 * h1(cell + 7.3), ph = t / period + h1(cell) * 9.0, n = floor(ph), age = (ph - n) * period;
+    if (h1(cell + n * 1.37) > amt) continue;
+    vec2 ctr = (cell + 0.15 + 0.7 * h22(cell + n * 3.1)) * cs;
+    float d = length(p - ctr), rad = age * 0.3, fade = (1.0 - age / period) * smoothstep(0.0, 0.08, age);
+    sum += fade * (exp(-pow((d - rad) / 0.02, 2.0)) + 0.6 * step(0.3, age) * exp(-pow((d - rad * 0.55) / 0.016, 2.0)));
+  }
+  return sum;
+}
+void main() {
+  vec2 p = vP.xz; float e = 0.02;
+  float amp = 0.03 * uCalm + 0.012 * uRain;
+  float h0 = wave(p, uTime), hx = wave(p + vec2(e, 0.0), uTime), hz = wave(p + vec2(0.0, e), uTime);
+  vec3 n = normalize(vec3(-(hx - h0) / e * amp, 1.0, -(hz - h0) / e * amp));
+  vec3 V = normalize(cameraPosition - vP);
+  float fres = 0.05 + 0.95 * pow(1.0 - max(dot(n, V), 0.0), 3.5);
+  vec3 R = reflect(-V, n);
+  vec3 sky = mix(uSky, uZen, smoothstep(0.0, 0.9, R.y));
+  float sp = pow(max(dot(R, uLightDir), 0.0), 700.0) * uGlint * smoothstep(0.8, 0.95, h1(floor(p * 24.0) + floor(uTime * 6.0)));                   // the sun or the moon, broken by the ripples
+  float lp = pow(max(dot(R, normalize(uLamp - vP)), 0.0), 60.0);                  // the lantern, as a path on the water
+  float crest = uRain > 0.0 ? rain(p, uTime, uRain) : 0.0;
+  for (int k = 0; k < 4; k++) {                                                   // where a fish came up
+    float age = uTime - uRing[k].z;
+    if (age > 0.0 && age < 6.0) {
+      float d = length(p - uRing[k].xy);
+      for (int m = 0; m < 3; m++) { float rad = (age - float(m) * 0.4) * 0.3; if (rad > 0.0) crest += (1.0 - age / 6.0) * exp(-pow((d - rad) / 0.03, 2.0)); }
+    }
+  }
+  crest = min(crest, 1.5);
+  vec3 lit = sky * fres + min(uLight, vec3(2.4)) * sp + uLampCol * lp + (sky + 0.15 * uLight) * crest * 0.7;
+  float a = clamp(fres + sp * 0.9 + lp * dot(uLampCol, vec3(0.3)) + crest * 0.7, 0.0, 1.0);
+  gl_FragColor = vec4(lit / max(a, 1e-3), a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+});
+const waterTop = new THREE.Mesh(new THREE.PlaneGeometry(13, 8, 1, 1).rotateX(-Math.PI / 2).translate(-0.3, 0, -0.1), surfaceMat);
+waterTop.renderOrder = 5;
+scene.add(waterTop);
+
+// ---- the koi -----------------------------------------------------------------------
+// The body's half-width by s (0 the nose … 1 the root of the tail … 1.3 its tip), a share of the length.
+const PROF = [[-0.006, 0.004], [0, 0.02], [0.03, 0.052], [0.1, 0.086], [0.22, 0.108], [0.36, 0.112], [0.55, 0.096], [0.75, 0.064], [0.9, 0.036], [1, 0.022], [1.12, 0.016], [1.3, 0.01]];
+const halfW = (s) => key(s, PROF);
+const halfH = (s) => (s < 0.92 ? halfW(s) * 1.1 : lerp(halfW(0.92) * 1.1, 0.105, smooth(0.95, 1.3, s)));
+const JOINTS = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1.15, 1.3];
+const WHITE = [0.9, 0.88, 0.82], RED = [0.82, 0.075, 0.02], ORANGE = [0.95, 0.32, 0.03], BLACK = [0.03, 0.03, 0.04], GOLD = [0.85, 0.5, 0.1], BLUE = [0.2, 0.28, 0.38], YELLOW = [0.9, 0.68, 0.18];
+const mixc = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+function koiColours(kind, seed) {
+  const n = (s, lat, f, o) => fbm(s * f + o, lat * f * 0.3 + o * 1.7, seed);
+  return (s, lat, top) => {
+    const b1 = n(s, lat, 3.0, 1.3), b2 = n(s, lat, 5.5, 9.1);
+    let c = WHITE;
+    if (kind === 'kohaku') c = b1 > 0.5 ? RED : WHITE;
+    else if (kind === 'sanke') { c = b1 > 0.52 ? RED : WHITE; if (b2 > 0.62 && top > 0.2) c = BLACK; }
+    else if (kind === 'showa') c = b2 > 0.53 ? BLACK : b1 > 0.5 ? RED : WHITE;
+    else if (kind === 'bekko') c = b2 > 0.6 && top > 0 ? BLACK : WHITE;
+    else if (kind === 'tancho') c = s > 0.035 && s < 0.16 && Math.abs(lat) < 0.8 && top > 0 ? RED : WHITE;
+    else if (kind === 'ogon') c = mixc(GOLD, YELLOW, b1);
+    else if (kind === 'yamabuki') c = mixc(YELLOW, WHITE, 0.25 * b1);
+    else if (kind === 'higoi') c = mixc(ORANGE, RED, 0.5 * b1);
+    else if (kind === 'asagi') c = top < 0.25 || s < 0.1 ? ORANGE : mixc(BLUE, WHITE, 0.35 * b2);
+    else if (kind === 'karasu') c = mixc(BLACK, [0.1, 0.1, 0.12], b1);
+    if (top < -0.25) c = mixc(c, WHITE, 0.55);                       // the belly paler
+    if (s > 1) c = mixc(c, [0.8, 0.74, 0.66], 0.55);                 // the tail thin and pale
+    return c;
+  };
+}
+/** One part of the body, s from a to b, in its own frame: y along the fish (the head toward +y), z up, x across. */
+function koiSegment(k, colour) {
+  const a = JOINTS[k], b = JOINTS[k + 1], mid = (a + b) / 2, rows = 6, cols = 15;
+  const s0 = k === 0 ? PROF[0][0] : a - 0.014, s1 = Math.min(1.3, b + 0.014);
+  const sAt = (i) => lerp(s0, s1, i / (rows - 1));
+  const g = surface(rows, cols, (i, j) => { const s = sAt(i), ang = (j / (cols - 1)) * TAU; return [halfW(s) * Math.sin(ang), mid - s, halfH(s) * Math.cos(ang)]; },
+    (i, j) => { const ang = (j / (cols - 1)) * TAU; return colour(sAt(i), Math.sin(ang), Math.cos(ang)); });
+  return outward(g, [new THREE.Vector3(0, 0, 0)]);
+}
+/** A pectoral fin: a fan from its root, lying flat (x across, y along the rays). */
+function finGeometry(c) {
+  const rows = 4, cols = 6;
+  const g = surface(rows, cols, (i, j) => { const r = (i / (rows - 1)) * 0.2 * (0.72 + 0.28 * Math.sin((j / (cols - 1)) * Math.PI)), a = lerp(-0.5, 0.5, j / (cols - 1)); return [r * Math.sin(a), r * Math.cos(a), -0.02 * (i / (rows - 1)) ** 2]; },
+    (i) => mixc(c, [0.85, 0.82, 0.76], 0.35 + 0.4 * (i / (rows - 1))));
+  return twoSided(g);
+}
+const KOI = [
+  ['kohaku', 1.0], ['showa', 0.86], ['ogon', 0.74], ['sanke', 0.9], ['tancho', 0.72], ['higoi', 0.6],
+  ['asagi', 0.8], ['yamabuki', 0.66], ['karasu', 0.7], ['kohaku', 0.5], ['bekko', 0.6],
+];
+const speedOfYear = (y) => key(y, [[0, 0.9], [1.5, 1.1], [2.6, 0.85], [3.3, 0.42], [4, 0.26]]);
+function makePath(rand, i) {
+  const dir = rand() < 0.5 ? 1 : -1;
+  const P = i === 0 ? { cx: 0.1, cz: -0.25, ax: 2.5, az: 1.35, bx: 0.35, bz: 0.25, p1: 2.2, p2: 1.0, p3: 0.4 }
+    : { cx: (rand() - 0.5) * 0.9, cz: (rand() - 0.5) * 0.5 - 0.15, ax: 2.0 + rand() * 1.6, az: 1.0 + rand() * 0.9, bx: 0.3 + rand() * 0.6, bz: 0.2 + rand() * 0.4, p1: rand() * TAU, p2: rand() * TAU, p3: rand() * TAU };
+  const pos = (u) => [P.cx + P.ax * Math.sin(dir * u + P.p1) + P.bx * Math.sin(2 * dir * u + P.p2), P.cz + P.az * Math.cos(dir * u + P.p1) + P.bz * Math.sin(3 * dir * u + P.p3)];
+  for (let tries = 0; tries < 40; tries++) {                       // keep clear of the bank
+    let worst = 9; for (let k = 0; k < 200; k++) { const p = pos((k / 200) * TAU); worst = Math.min(worst, inside(p[0], p[1])); }
+    if (worst > 0.8) break;
+    P.ax *= 0.94; P.az *= 0.94; P.bx *= 0.94; P.bz *= 0.94; P.cx *= 0.9;
+  }
+  const N = 1600, cum = new Float32Array(N + 1); let prev = pos(0);
+  for (let k = 1; k <= N; k++) { const p = pos((k / N) * TAU); cum[k] = cum[k - 1] + Math.hypot(p[0] - prev[0], p[1] - prev[1]); prev = p; }
+  const total = cum[N];
+  return (d) => {                                                  // metres along it → where, and which way
+    d = ((d % total) + total) % total;
+    let lo = 0, hi = N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
+    const u = ((lo + (d - cum[lo]) / Math.max(1e-9, cum[lo + 1] - cum[lo])) / N) * TAU, p = pos(u), p2 = pos(u + 2e-3), l = Math.hypot(p2[0] - p[0], p2[1] - p[1]) || 1;
+    return [p[0], p[1], (p2[0] - p[0]) / l, (p2[1] - p[1]) / l];
+  };
+}
+const KISS = [{ fish: 7, t: 33.5 }, { fish: 4, t: 52.5 }, { fish: 2, t: 62 }, { fish: 5, t: 75 }];
+const koi = KOI.map(([kind, L], i) => {
+  const rand = mulberry32(900 + i * 37), colour = koiColours(kind, 40 + i * 7);
+  const f = { kind, L, path: makePath(rand, i), v0: i === 0 ? 0.34 : (0.26 + 0.2 * rand()) * (0.8 + 0.4 * L), ph: rand() * TAU, wob: rand() * TAU,
+    depth: i === 0 ? 0.2 : 0.2 + 0.3 * rand(), start: rand() * 30, segs: [], fins: [], J: JOINTS.map(() => new THREE.Vector3()) };
+  if (i === 0) f.start = 3.2;
+  // how far it has swum by each moment (its pace changes with the season, and by itself)
+  const n = Math.ceil((DUR + 2) * 30); f.dist = new Float32Array(n + 1); f.dist[0] = f.start;
+  for (let k = 1; k <= n; k++) { const t = k / 30; f.dist[k] = f.dist[k - 1] + (f.v0 * speedOfYear(yearAt(t)) * (1 + 0.35 * Math.sin(0.23 * t + f.wob))) / 30; }
+  f.at = (t) => { const x = clamp(t, 0, DUR + 1.9) * 30, k = Math.floor(x); return lerp(f.dist[k], f.dist[k + 1], x - k); };
+  const mat = VC({ roughness: 0.55 }, 0.45);
+  for (let k = 0; k < JOINTS.length - 1; k++) {
+    const m = shade(new THREE.Mesh(koiSegment(k, colour), mat)); m.scale.setScalar(L);
+    scene.add(m); f.segs.push(m);
+    paint(m, { key: `koi-${k}`, brush: SCALE, scale: 0.9, flow: 'fall' });
+  }
+  const finCol = colour(0.2, 1, -0.1), finGeo = finGeometry(finCol);
+  for (const side of [-1, 1]) {
+    const fin = shade(new THREE.Mesh(finGeo, mat));
+    fin.position.set(side * 0.092, JOINTS[1] + (JOINTS[2] - JOINTS[1]) / 2 - 0.2, -0.03); fin.userData.side = side;
+    f.segs[1].add(fin); f.fins.push(fin);
+    paint(fin, { key: 'koi-fin', brush: SCALE, scale: 0.75, flow: 'fall', last: 3 });
+  }
+  const eyeMat = M([0.02, 0.02, 0.02], { roughness: 0.3 });
+  for (const side of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), eyeMat); e.position.set(side * 0.068, JOINTS[1] / 2 - 0.075, 0.03); f.segs[0].add(e); }
+  return f;
+});
+for (const k of KISS) { const f = koi[k.fish], p = f.path(f.at(k.t)); k.x = p[0]; k.z = p[1]; }
+KISS.forEach((k, i) => SU.uRing.value[i].set(k.x, k.z, k.t + 0.3, 1));
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _m = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+function poseKoi(f, t, year) {
+  const s = f.at(t), ph = (TAU * s) / (0.62 * f.L) + f.ph;
+  const c = f.path(s - 0.4 * f.L);
+  let y = -(f.depth + 0.07 * Math.sin(0.17 * t + f.wob)) - 0.25 * smooth(3.0, 3.6, year);
+  y = Math.max(y, floorY(c[0], c[1]) + 0.13 * f.L + 0.05);
+  for (const k of KISS) if (koi[k.fish] === f) y = lerp(y, -0.118 * f.L, Math.exp(-(((t - k.t) / 1.1) ** 2)));
+  f.y = y;
+  JOINTS.forEach((sj, j) => {
+    const p = f.path(s - sj * f.L), off = (0.01 + 0.075 * sj * sj) * f.L * Math.sin(ph - TAU * 0.95 * sj);
+    f.J[j].set(p[0] - p[3] * off, y, p[1] + p[2] * off);
+  });
+  f.segs.forEach((m, k) => {
+    const a = f.J[k], b = f.J[k + 1];
+    _f.subVectors(a, b).normalize(); _r.crossVectors(_f, UP).normalize(); _u.crossVectors(_r, _f);
+    m.quaternion.setFromRotationMatrix(_m.makeBasis(_r, _f, _u));
+    m.position.addVectors(a, b).multiplyScalar(0.5);
+  });
+  for (const fin of f.fins) { const sd = fin.userData.side; fin.rotation.set(-0.25, 0, -sd * (1.95 + 0.35 * Math.sin(ph * 0.5 + sd))); }
+}
+
+// ---- lily pads, and the lilies -----------------------------------------------------
+function padGeometry(seed) {
+  const rows = 4, cols = 25, notch = 0.3, tone = 0.82 + 0.3 * h2(seed, 1, 31);
+  const g = surface(rows, cols, (i, j) => { const r = i / (rows - 1), a = notch / 2 + (j / (cols - 1)) * (TAU - notch); return [r * Math.cos(a), 0.05 * r * r + 0.012 * r * Math.sin(a * 5), r * Math.sin(a)]; },
+    (i, j) => { const r = i / (rows - 1), v = (j % 3 === 0 ? 1.12 : 0.95) * tone * (1.15 - 0.3 * r); return [v, v, v * (0.9 + 0.2 * r)]; });
+  const N = g.getAttribute('normal'); if (N.getY(cols + 2) < 0) { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.computeVertexNormals(); }
+  return g;
+}
+const padMat = VC({ roughness: 0.6, side: THREE.DoubleSide });
+const pads = [];
+{
+  const rand = mulberry32(51), CL = [[2.3, 0.95, 1.25, 9], [-2.7, -1.45, 1.2, 8], [3.1, -1.55, 0.95, 5], [-3.5, 1.15, 0.85, 4]];
+  for (const [cx, cz, cr, n] of CL) for (let k = 0, tries = 0; k < n && tries < 400; tries++) {
+    const a = rand() * TAU, d = Math.sqrt(rand()) * cr, x = cx + Math.cos(a) * d * 1.2, z = cz + Math.sin(a) * d, r = 0.2 + 0.2 * rand();
+    if (inside(x, z) < r * 0.75 + 0.1 || pads.some((p) => Math.hypot(p.x - x, p.z - z) < (p.r + r) * 0.93)) continue;
+    const mesh = shade(new THREE.Mesh(padGeometry(pads.length), padMat));
+    scene.add(mesh);
+    paint(mesh, { key: 'pad', brush: LEAF, scale: 4, last: 3, field: (px, py, pz) => [px, 0, pz] });   // sizes are in the carrier's own space: a pad is a unit disc, scaled
+    pads.push({ x, z, r, mesh, yaw: rand() * TAU, ph: rand() * TAU, late: rand() }); k++;
+  }
+}
+/** A petal: y along it, x across, cupped. */
+function petalGeometry(tip) {
+  const rows = 5, cols = 4;
+  return twoSided(surface(rows, cols, (i, j) => { const v = i / (rows - 1), w = 0.2 * Math.pow(Math.sin(Math.PI * Math.pow(v, 0.75)), 0.8) + 0.01, x = lerp(-1, 1, j / (cols - 1)); return [x * w, v, 0.1 * (1 - x * x) * Math.sin(Math.PI * v) - 0.06 * v * v]; },
+    (i) => mixc([0.95, 0.92, 0.88], tip, (i / (rows - 1)) ** 1.5)));
+}
+const petalMat = VC({ roughness: 0.75, side: THREE.DoubleSide, emissive: new THREE.Color().setRGB(0.22, 0.17, 0.17) });   // light comes through a petal
+const lilies = [];
+{
+  const AT = [[2.05, 0.5, 0.26, [0.95, 0.45, 0.6]], [2.9, 1.35, 0.23, [0.95, 0.9, 0.84]], [-2.4, -1.0, 0.24, [0.93, 0.4, 0.55]], [3.35, -1.2, 0.22, [0.95, 0.8, 0.5]]];
+  AT.forEach(([x, z, size, tip], i) => {
+    const g = new THREE.Group(); g.position.set(x, 0.03, z); scene.add(g);
+    const geo = petalGeometry(tip), petals = [];
+    [[9, 12, 1], [7, 36, 0.86], [5, 60, 0.7]].forEach(([n, open, len], row) => {
+      for (let k = 0; k < n; k++) {
+        const hub = new THREE.Group(); hub.rotation.y = (k / n) * TAU + row * 0.4;
+        const p = shade(new THREE.Mesh(geo, petalMat), false); p.scale.setScalar(size * len);
+        hub.add(p); g.add(hub); petals.push({ p, open });
+        paint(p, { key: 'petal', brush: DAB, scale: 3.2, flow: 'fall', last: 3 });
+      }
+    });
+    const heart = shade(new THREE.Mesh(new THREE.SphereGeometry(size * 0.28, 10, 8).scale(1, 0.6, 1), M([0.9, 0.62, 0.08])));
+    heart.position.y = size * 0.12; g.add(heart);
+    paint(heart, { key: `heart-${i}`, brush: DAB, scale: 0.5, last: 3 });
+    lilies.push({ g, petals, i });
+  });
+}
+
+// ---- rocks, the lantern, reeds, the hedge ------------------------------------------------
+function rockGeometry(seed) {
+  const g = new THREE.IcosahedronGeometry(1, 3), P = g.getAttribute('position'), C = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i), d = 0.78 + 0.34 * fbm(x * 1.3 + seed, y * 1.3 + z * 1.1, seed) + 0.1 * vnoise(x * 4 + z * 3, y * 4, seed + 1);
+    P.setXYZ(i, x * d, y * d * (y < 0 ? 0.6 : 1), z * d);
+    const n = fbm(x * 3 + seed, z * 3 + y * 2, seed + 2), moss = smooth(0.35, 0.8, y) * smooth(0.35, 0.6, fbm(x * 2 + 5, z * 2, seed + 3));
+    C.set(mixc([lerp(0.2, 0.4, n), lerp(0.2, 0.38, n), lerp(0.19, 0.34, n)], [0.12, 0.24, 0.06], moss), i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  g.computeVertexNormals();
+  return g;
+}
+const rockMat = VC({ roughness: 0.95 });
+const rockGeos = [0, 1, 2].map((k) => rockGeometry(60 + k * 9));
+[[-100, 0.3, 0.9, 0.5, 0.65], [-80, 0.5, 0.55, 0.38, 0.5], [-50, 0.35, 1.1, 0.62, 0.8], [-128, 0.35, 1.0, 0.55, 0.75], [-152, 0.4, 0.7, 0.45, 0.6], [-18, 0.35, 0.8, 0.5, 0.7],
+  [176, 0.35, 0.9, 0.5, 0.7], [28, 0.4, 1.0, 0.5, 0.8], [-97, -0.8, 0.42, 0.2, 0.36], [-87, -1.2, 0.33, 0.17, 0.3], [150, 0.5, 0.6, 0.4, 0.5], [-35, 0.9, 0.5, 0.3, 0.45]].forEach(([deg, out, sx, sy, sz], i) => {
+  const [x, z] = edge(deg, out), m = shade(new THREE.Mesh(rockGeos[i % 3], rockMat));
+  m.position.set(x, out < 0 ? 0.1 - sy * 0.75 : floorY(x, z) + sy * 0.25, z); m.scale.set(sx, sy, sz); m.rotation.y = i * 2.4;
+  scene.add(m);
+  paint(m, { key: `rock-${i % 3}`, brush: STONE, scale: 1.2 / Math.max(sx, sz), last: 2 });
+});
+const lantern = new THREE.Group();
+const lampGlow = M([0.9, 0.55, 0.2], { emissive: new THREE.Color().setRGB(1, 0.55, 0.18), emissiveIntensity: 0 });
+const lampLight = new THREE.PointLight(new THREE.Color().setRGB(1, 0.6, 0.28), 0, 9, 1.8);
+{
+  const [x, z] = edge(-66, 0.85); lantern.position.set(x, floorY(x, z) - 0.02, z); lantern.rotation.y = 0.3; scene.add(lantern);
+  const stone = M([0.33, 0.33, 0.3], { roughness: 1 });
+  const piece = (geo, y, mat = stone, name) => { const m = shade(new THREE.Mesh(geo.translate(0, y, 0), mat)); lantern.add(m); paint(m, { key: `lantern-${name}`, brush: STONE, scale: 0.7, last: name === 'light' ? 3 : 2 }); return m; };
+  piece(new THREE.CylinderGeometry(0.3, 0.36, 0.12, 6), 0.06, stone, 'base');
+  piece(new THREE.CylinderGeometry(0.09, 0.12, 0.5, 8), 0.37, stone, 'post');
+  piece(new THREE.CylinderGeometry(0.27, 0.2, 0.08, 6), 0.66, stone, 'table');
+  piece(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 6), 0.725, stone, 'sill');
+  piece(new THREE.CylinderGeometry(0.15, 0.15, 0.17, 6), 0.835, lampGlow, 'light');
+  for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU + TAU / 12; piece(new THREE.BoxGeometry(0.035, 0.19, 0.035).translate(Math.cos(a) * 0.165, 0, Math.sin(a) * 0.165), 0.835, stone, 'bar' + k); }
+  piece(new THREE.CylinderGeometry(0.08, 0.44, 0.2, 6), 1.03, stone, 'roof');
+  piece(new THREE.SphereGeometry(0.07, 8, 6).scale(1, 1.3, 1), 1.18, stone, 'knob');
+  lampLight.position.set(0, 0.84, 0); lantern.add(lampLight);
+}
+const reedMat = VC({ roughness: 0.8, side: THREE.DoubleSide });
+const irisMat = M([0.3, 0.16, 0.6]);
+const reeds = [];
+{
+  const rand = mulberry32(77);
+  const clump = (seed) => {
+    const r = mulberry32(seed), P = [], C = [], blades = 11;
+    for (let b = 0; b < blades; b++) {
+      const a = r() * TAU, lean = 0.1 + 0.35 * r(), h = 0.5 + 0.55 * r(), w = 0.02 + 0.014 * r(), bx = (r() - 0.5) * 0.25, bz = (r() - 0.5) * 0.25, tone = 0.8 + 0.4 * r();
+      const at = (v, side) => { const out = lean * v * v * h, ww = w * (1 - v * 0.9) * side; return [bx + Math.cos(a) * out - Math.sin(a) * ww, v * h, bz + Math.sin(a) * out + Math.cos(a) * ww]; };
+      for (let i = 0; i < 4; i++) { const v0 = i / 4, v1 = (i + 1) / 4; P.push(...at(v0, -1), ...at(v0, 1), ...at(v1, -1), ...at(v0, 1), ...at(v1, 1), ...at(v1, -1)); for (let k = 0; k < 6; k++) C.push(tone, tone, tone); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals();
+    return twoSided(g);
+  };
+  const geos = [0, 1, 2].map((k) => clump(300 + k));
+  [[-116, -0.25], [-108, 0.1], [-73, 0.05], [-60, -0.25], [-141, 0], [-162, -0.2], [162, 0.1], [-36, 0], [-29, -0.3], [149, -0.25], [-122, 0.3], [-44, 0.25], [-10, 0.1]].forEach(([deg, out], i) => {
+    const [x, z] = edge(deg, out), m = shade(new THREE.Mesh(geos[i % 3], reedMat)), s = 0.9 + 0.5 * rand();
+    m.position.set(x, Math.max(floorY(x, z), -0.25), z); m.scale.setScalar(s); m.rotation.y = rand() * TAU; scene.add(m);
+    paint(m, { key: `reed-${i % 3}`, brush: BLADE, scale: 0.6 / s, flow: 'fall', last: 2 });
+    const iris = i % 3 === 0 ? shade(new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 1), irisMat)) : null;
+    if (iris) { iris.position.set(0.06, 0.78, 0.03); iris.scale.set(1, 1.25, 1); m.add(iris); paint(iris, { key: 'iris', brush: DAB, scale: 0.5, last: 2 }); }
+    reeds.push({ m, ph: rand() * TAU, iris });
+  });
+}
+const hedgeMat = M([0.06, 0.13, 0.05], { roughness: 1 });
+const treeMat = M([0.04, 0.09, 0.05], { roughness: 1 });
+{
+  const rand = mulberry32(88), geo = new THREE.IcosahedronGeometry(1, 2);
+  for (let x = -14; x <= 14; x += 1.55) {
+    const m = shade(new THREE.Mesh(geo, hedgeMat)), r = 1.7 + 0.6 * rand();
+    m.position.set(x + rand() * 0.5, 0.9 + rand() * 0.4, -7.4 + rand() * 0.8); m.scale.set(r, r * (0.95 + 0.3 * rand()), r * 0.9); scene.add(m);
+    paint(m, { key: 'hedge', brush: MOSS, scale: 1.9 / r, last: 2, cover: 1.5 });
+  }
+  for (let x = -21; x <= 21; x += 2.6) {                          // and the trees behind it
+    const m = shade(new THREE.Mesh(geo, treeMat)), r = 3.4 + 1.6 * rand();
+    m.position.set(x + rand() * 1.2, 2.6 + 2.2 * rand(), -11.5 + 1.5 * rand()); m.scale.set(r, r * (1.1 + 0.5 * rand()), r * 0.8); m.castShadow = false; scene.add(m);
+    paint(m, { key: 'trees', brush: MOSS, scale: 3.2 / r, last: 2, cover: 1.6 });
+  }
+  for (const [x, z, r] of [[-3.2, -4.9, 0.7], [4.4, -4.6, 0.85], [0.9, -5.3, 0.6], [-6.4, -3.6, 0.8], [6.6, -2.6, 0.7]]) {
+    const m = shade(new THREE.Mesh(geo, hedgeMat)); m.position.set(x, floorY(x, z) + r * 0.45, z); m.scale.set(r * 1.2, r * 0.75, r); scene.add(m);
+    paint(m, { key: 'hedge', brush: MOSS, scale: 1.4 / r, last: 2 });
+  }
+}
+
+// ---- the cherry bough over the water: blossom, then leaf, then bare --------------------
+const barkMat = M([0.11, 0.075, 0.06], { roughness: 1 });
+const blossomMat = VC({ roughness: 1, emissive: new THREE.Color().setRGB(0.2, 0.1, 0.12) }); blossomMat.color.setRGB(1.0, 0.68, 0.74);
+const leafMat = VC({ roughness: 0.85 });
+const sites = [];                                    // where blossom and leaf sit
+{
+  const rand = mulberry32(123), V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const limb = new THREE.CatmullRomCurve3([V(-8.2, 0.8, -3.7), V(-6.4, 1.55, -3.0), V(-4.7, 1.9, -2.35), V(-3.3, 2.0, -1.9), V(-2.1, 1.92, -1.5), V(-1.1, 1.75, -1.2)]);
+  const add = (pts, r0, r1, name) => {
+    const m = shade(new THREE.Mesh(tube(pts, pts.map((_, i) => lerp(r0, r1, i / (pts.length - 1)))), barkMat)); scene.add(m);
+    paint(m, { key: `bough-${name}`, brush: STONE, scale: 0.8, flow: 'contour', last: 2 });
+  };
+  add(limb.getPoints(14), 0.12, 0.03, 'limb');
+  [0.3, 0.42, 0.53, 0.64, 0.75, 0.85, 0.95].forEach((u, b) => {
+    const p0 = limb.getPoint(u), tg = limb.getTangent(u), side = b % 2 ? 1 : -1, ang = side * (0.6 + 0.7 * rand()), len = 1.5 - 0.7 * u + 0.4 * rand();
+    const dir = V(tg.x * Math.cos(ang) - tg.z * Math.sin(ang), 0.12 - 0.25 * rand(), tg.x * Math.sin(ang) + tg.z * Math.cos(ang)).normalize();
+    const pts = []; for (let k = 0; k <= 5; k++) { const v = k / 5; pts.push(p0.clone().addScaledVector(dir, len * v).add(V(0, -0.22 * v * v + 0.05 * Math.sin(v * 5 + b), 0.06 * Math.sin(v * 4 + b)))); }
+    add(pts, 0.04, 0.012, 'b' + b);
+    for (let k = 2; k <= 5; k++) sites.push(pts[k].clone().add(V((rand() - 0.5) * 0.2, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.2)));
+    for (let w = 0; w < 3; w++) {
+      const at = pts[2 + w], a2 = ang + (w % 2 ? 1 : -1) * (0.7 + 0.5 * rand()), d2 = V(tg.x * Math.cos(a2) - tg.z * Math.sin(a2), -0.1 * rand(), tg.x * Math.sin(a2) + tg.z * Math.cos(a2)).normalize(), l2 = 0.35 + 0.35 * rand();
+      const tp = [at.clone(), at.clone().addScaledVector(d2, l2 * 0.5).add(V(0, -0.02, 0)), at.clone().addScaledVector(d2, l2).add(V(0, -0.07, 0))];
+      add(tp, 0.014, 0.006, `t${b}-${w}`);
+      sites.push(tp[1].clone().add(V((rand() - 0.5) * 0.15, 0.03, (rand() - 0.5) * 0.15)), tp[2].clone());
+    }
+  });
+  for (let k = 9; k <= 14; k++) sites.push(limb.getPoint(k / 14).add(V((rand() - 0.5) * 0.3, 0.1, (rand() - 0.5) * 0.3)));
+}
+const clusterGeos = [0, 1, 2].map((v) => {                       // a tuft: a handful of small rounds, each its own tone
+  const rand = mulberry32(700 + v), P = [], N = [], C = [];
+  for (let k = 0; k < 11; k++) {
+    const g = new THREE.IcosahedronGeometry(0.2 + 0.17 * rand(), 1), a = rand() * TAU, d = 0.8 * Math.sqrt(rand()), tone = 0.5 + 0.8 * rand() * rand() + 0.25 * rand();
+    g.translate(Math.cos(a) * d, (rand() - 0.5) * 0.6, Math.sin(a) * d);
+    P.push(...g.getAttribute('position').array); N.push(...g.getAttribute('normal').array);
+    for (let i = 0; i < g.getAttribute('position').count; i++) C.push(tone, tone * (0.92 + 0.08 * rand()), tone);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  return g;
+});
+const tufts = sites.map((p, i) => {
+  const rand = mulberry32(500 + i), mk = (mat, key, r) => {
+    const m = shade(new THREE.Mesh(clusterGeos[i % 3], mat)); m.position.copy(p).add(new THREE.Vector3((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.05, (rand() - 0.5) * 0.08));
+    m.userData.r = [r * (1 + 0.3 * rand()), r * 0.7, r * (1 + 0.3 * rand())]; m.rotation.y = rand() * TAU; scene.add(m);
+    paint(m, { key: `${key}-${i % 3}`, brush: key === 'leaf' ? LEAF : DAB, scale: 2.2, last: 2 });
+    return m;
+  };
+  return { blossom: mk(blossomMat, 'blossom', 0.17 + 0.08 * rand()), leaf: mk(leafMat, 'leaf', 0.19 + 0.08 * rand()), late: rand(), ph: rand() * TAU };
+});
+
+// ---- what falls and floats: a petal, a leaf, a flake, each a dab or two ------------------
+const flat = (len, wid, bend) => twoSided(surface(3, 3, (i, j) => { const u = i / 2, v = lerp(-1, 1, j / 2), w = wid * Math.sin(Math.PI * (0.12 + 0.76 * u)); return [(u - 0.5) * len, bend * (v * v - 0.5) * wid, v * w]; }));
+const petalGeo = flat(0.06, 0.022, 0.25), leafGeo = flat(0.11, 0.032, 0.3), flakeGeo = flat(0.034, 0.017, 0);
+const dabMat = (c) => world(new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...c), roughness: 0.8, side: THREE.DoubleSide }));
+const petalMats = [[0.93, 0.7, 0.74], [0.95, 0.8, 0.82], [0.9, 0.6, 0.67]].map(dabMat);
+const leafMats = [[0.75, 0.13, 0.03], [0.9, 0.36, 0.04], [0.85, 0.6, 0.08], [0.5, 0.2, 0.05]].map(dabMat);
+const flakeMat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.9, 0.92, 0.96), emissive: new THREE.Color().setRGB(0.25, 0.27, 0.32), roughness: 1, side: THREE.DoubleSide });
+const drifters = [];
+{
+  const rand = mulberry32(2024);
+  const from = () => sites[Math.floor(rand() * sites.length)];
+  const drift = (geo, mat, key, scale, o) => {
+    const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = false; mesh.visible = false; scene.add(mesh);
+    paint(mesh, { key, brush: DAB, scale, first: 1, last: 1, cover: 1.4 });
+    drifters.push({ mesh, ...o });
+  };
+  for (let i = 0; i < 170; i++) {                                 // cherry petals, through the spring
+    const s = rand() < 0.75 ? from() : new THREE.Vector3(-7 + 6 * rand(), 3.4, -4 + 5 * rand()), early = i < 40;
+    const x1 = s.x + 0.8 + 3.6 * rand(), z1 = s.z + 0.2 + 2.6 * rand();
+    drift(petalGeo, petalMats[i % 3], 'petal-dab', 0.42, { t0: early ? -14 + 24 * rand() : 15 + 30 * Math.pow(rand(), 0.8), fall: 3 + 2.5 * rand(), life: 17 + 12 * rand(),
+      x0: s.x, y0: s.y, z0: s.z, x1, z1, ph: rand() * TAU, flut: 0.16 });
+  }
+  for (let i = 0; i < 80; i++) {                                  // the bough's leaves, in the autumn
+    const s = from(), x1 = s.x + 0.4 + 3.8 * rand(), z1 = s.z + 0.1 + 2.8 * rand(), t0 = 73 + 27 * Math.pow(rand(), 0.9);
+    drift(leafGeo, leafMats[i % 4], 'leaf-dab', 0.6, { t0, fall: 2.4 + 1.6 * rand(), life: 108 + 9 * rand() - t0, x0: s.x, y0: s.y, z0: s.z, x1, z1, ph: rand() * TAU, flut: 0.22 });
+  }
+}
+const flakes = [];
+{
+  const rand = mulberry32(4096);
+  for (let i = 0; i < 300; i++) {
+    const mesh = new THREE.Mesh(flakeGeo, flakeMat); mesh.visible = false; scene.add(mesh);
+    paint(mesh, { key: 'flake', brush: DAB, scale: 0.36, first: 1, last: 1, cover: 1.4 });
+    flakes.push({ mesh, i, period: 5 + 3.5 * rand(), off: rand() * 9, ph: rand() * TAU });
+  }
+}
+const CURRENT = [0.022, 0.009];                                   // the water's slow drift
+function placeDrifter(o, t) {
+  const a = t - o.t0, m = o.mesh;
+  if (a < 0 || a > o.fall + o.life) { m.visible = false; return; }
+  m.visible = true;
+  const land = inside(o.x1, o.z1) < 0, y1 = land ? floorY(o.x1, o.z1) + 0.015 : 0.012;
+  if (a < o.fall) {
+    const u = a / o.fall, w = 1 - smooth(0.75, 1, u);
+    m.position.set(lerp(o.x0, o.x1, u) + o.flut * Math.sin(a * 2.7 + o.ph) * w, lerp(o.y0, y1, Math.pow(u, 1.15)) + 0.05 * Math.sin(a * 5.1 + o.ph) * w, lerp(o.z0, o.z1, u) + o.flut * Math.cos(a * 2.1 + o.ph) * w);
+    m.rotation.set((a * 2.3 + o.ph) * w, a * 1.3 + o.ph, (a * 3.1) * w); m.scale.setScalar(1);
+  } else {
+    const b = a - o.fall, k = land ? 0 : 1;
+    m.position.set(o.x1 + k * (CURRENT[0] * b + 0.03 * Math.sin(b * 0.4 + o.ph)), y1 + k * 0.003 * Math.sin(t * 1.3 + o.ph), o.z1 + k * (CURRENT[1] * b + 0.03 * Math.cos(b * 0.33 + o.ph)));
+    m.rotation.set(0, o.fall * 1.3 + o.ph + k * 0.15 * b, 0); m.scale.setScalar(1 - smooth(o.life - 3, o.life, b));
+  }
+}
+function placeFlake(o, t) {
+  const m = o.mesh, since = t - (100.5 + 16 * (o.i / flakes.length));
+  if (since < 0) { m.visible = false; return; }
+  const ph = (since + o.off) / o.period, n = Math.floor(ph), u = ph - n;
+  if (n * o.period - o.off < 0) { m.visible = false; return; }              // not before it began
+  m.visible = true;
+  const x0 = -7 + 14 * h2(o.i, n, 71), z0 = -6 + 11 * h2(o.i, n, 72), a = u * o.period;
+  m.position.set(x0 + 0.5 * u + 0.18 * Math.sin(a * 1.1 + o.ph), 4.4 * (1 - u) + 0.01, z0 + 0.3 * u + 0.18 * Math.cos(a * 0.9 + o.ph));
+  m.rotation.set(a * 0.9 + o.ph, a * 0.6, a * 1.4); m.scale.setScalar(smooth(0, 0.04, u) * (1 - smooth(0.965, 1, u)));
+}
+
+// ---- the camera: a line of places and where each looks, joined smoothly --------------------
+const hero = (t, out) => out.copy(koi[0].J[3]);
+const H0 = new THREE.Vector3();
+const CAM = [
+  { t: 0, p: (t) => hero(t, new THREE.Vector3()).add(new THREE.Vector3(0.15, 2.6, 0.6)), q: (t) => hero(t, new THREE.Vector3()).setY(-0.1) },
+  { t: 13, p: (t) => hero(t, new THREE.Vector3()).add(new THREE.Vector3(0.15, 2.7, 0.65)), q: (t) => hero(t, new THREE.Vector3()).setY(-0.1) },
+  { t: 26, p: [0.4, 4.7, 4.9], q: [0.1, 0, -0.55] },
+  { t: 40, p: [-0.5, 4.5, 4.8], q: [0, 0, -0.55] },
+  { t: 49, p: [2.7, 2.4, 3.4], q: [2.2, 0, 0.75] },                // down to the lilies as they open
+  { t: 59, p: [3.3, 2.1, 2.9], q: [2.4, 0, 0.7] },
+  { t: 69, p: [-0.9, 4.5, 5.2], q: [0, 0, -0.5] },
+  { t: 81, p: [-1.4, 3.9, 5.7], q: [0.3, 0, -0.9] },
+  { t: 97, p: [-1.3, 2.9, 6.6], q: [0.7, 0.1, -1.6] },             // low, across the water to the lantern, in the rain
+  { t: 112, p: [0.5, 2.8, 5.7], q: [1.2, 0.1, -1.8] },
+  { t: 126, p: (t) => hero(t, new THREE.Vector3()).add(new THREE.Vector3(0.15, 2.8, 0.65)), q: (t) => hero(t, new THREE.Vector3()).setY(-0.1) },
+  { t: DUR, p: (t) => hero(t, new THREE.Vector3()).add(new THREE.Vector3(0.15, 2.7, 0.65)), q: (t) => hero(t, new THREE.Vector3()).setY(-0.1) },
+];
+const ev = (v, t) => (typeof v === 'function' ? v(t) : new THREE.Vector3(...v));
+const camP = new THREE.Vector3(), camQ = new THREE.Vector3();
+function poseCamera(t) {
+  let i = 0; while (i < CAM.length - 2 && t > CAM[i + 1].t) i++;
+  const k0 = CAM[Math.max(0, i - 1)], k1 = CAM[i], k2 = CAM[i + 1], k3 = CAM[Math.min(CAM.length - 1, i + 2)];
+  const u = clamp((t - k1.t) / (k2.t - k1.t)), dt = k2.t - k1.t;
+  const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+  for (const [which, out] of [['p', camP], ['q', camQ]]) {
+    const a = ev(k0[which], t), b = ev(k1[which], t), c = ev(k2[which], t), d = ev(k3[which], t);
+    const m1 = c.clone().sub(a).multiplyScalar(dt / Math.max(1e-6, k2.t - k0.t)), m2 = d.clone().sub(b).multiplyScalar(dt / Math.max(1e-6, k3.t - k1.t));
+    out.copy(b).multiplyScalar(h00).addScaledVector(m1, h10).addScaledVector(c, h01).addScaledVector(m2, h11);
+  }
+  camera.position.copy(camP); camera.lookAt(camQ);
+  brush.uniforms.uFocus.value = camP.distanceTo(camQ);
+}
+
+// ---- the film: everything at time t ----------------------------------------------------
+const dirOf = (el, az) => new THREE.Vector3(Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD));
+// the passes laid at the start, and lifted at the end: block-in, masses, modelling, drawing, lights
+const laidAt = (t) => [0, 1, 2, 3, 4].map((L) => Math.min(smooth(2.5 + L * 2.1, 5.2 + L * 2.1 + (L === 0 ? 0.6 : 0), t), 1 - smooth(DUR - 3.2 - L * 1.5, DUR - 0.6 - L * 1.5, t)));
+let lastT = null;
+function at(t, show = 'paint') {
+  const y = yearAt(t), dt = lastT === null || t < lastT || t - lastT > 0.5 ? 1 / 24 : t - lastT; lastT = t;
+  // the light: the year's, and the day's with it (dawn, noon, a gold afternoon gone to rain, night)
+  const el = key(y, [[0, 13], [0.6, 30], [1.5, 60], [2.2, 30], [2.5, 20], [3.1, 30], [4, 44]]);
+  const az = key(y, [[0, 52], [1.5, -14], [2.4, -58], [2.9, -20], [3.3, 22]]);
+  const L = dirOf(el, az);
+  sun.position.copy(L).multiplyScalar(30); sun.target.position.set(0, 0, 0);
+  sun.color.setRGB(...key(y, [[0, [1, 0.7, 0.48]], [0.6, [1, 0.86, 0.7]], [1.5, [1, 0.96, 0.88]], [2.3, [1, 0.6, 0.28]], [2.62, [0.7, 0.75, 0.85]], [3.3, [0.6, 0.72, 1]]]));
+  sun.intensity = key(y, [[0, 2.5], [0.6, 3.1], [1.5, 4.3], [2.3, 3.7], [2.62, 0.5], [3.0, 0.35], [3.45, 0.9], [4, 1.0]]);
+  hemi.color.setRGB(...key(y, [[0, [0.55, 0.6, 0.75]], [1.5, [0.45, 0.6, 0.9]], [2.3, [0.6, 0.5, 0.5]], [2.65, [0.5, 0.55, 0.62]], [3.2, [0.25, 0.32, 0.5]], [3.6, [0.12, 0.17, 0.32]]]));
+  hemi.groundColor.setRGB(...key(y, [[0, [0.2, 0.17, 0.12]], [3.2, [0.12, 0.11, 0.1]], [3.7, [0.16, 0.18, 0.24]]]));
+  hemi.intensity = key(y, [[0, 0.75], [1.5, 0.9], [2.3, 0.7], [2.65, 1.0], [3.2, 0.6], [3.6, 0.5]]);
+  renderer.toneMappingExposure = key(y, [[0, 0.95], [1.5, 0.9], [2.65, 1.0], [3.3, 1.15], [3.6, 1.3]]);
+  const sky = key(y, [[0, [0.78, 0.72, 0.72]], [0.7, [0.7, 0.78, 0.9]], [1.5, [0.6, 0.76, 0.96]], [2.3, [0.98, 0.7, 0.46]], [2.65, [0.55, 0.58, 0.62]], [3.2, [0.2, 0.25, 0.4]], [3.6, [0.05, 0.07, 0.14]]]);
+  const zen = key(y, [[0, [0.5, 0.6, 0.8]], [1.5, [0.2, 0.42, 0.85]], [2.3, [0.42, 0.5, 0.72]], [2.65, [0.42, 0.45, 0.5]], [3.2, [0.1, 0.14, 0.28]], [3.6, [0.02, 0.03, 0.08]]]);
+  scene.background.setRGB(...sky);
+  // the water
+  WU.uTimeW.value = t;
+  WU.uTint.value.setRGB(...key(y, [[0, [0.09, 0.23, 0.2]], [1.5, [0.05, 0.2, 0.19]], [2.3, [0.1, 0.13, 0.09]], [2.65, [0.08, 0.1, 0.11]], [3.3, [0.035, 0.055, 0.1]]]));
+  WU.uTurbid.value = key(y, [[0, 1.1], [1.5, 0.85], [2.65, 1.3], [3.4, 1.0]]);
+  WU.uCaus.value = key(y, [[0, 0.22], [0.7, 0.5], [1.5, 0.95], [2.3, 0.45], [2.62, 0.04], [3.3, 0.04], [3.6, 0.16]]);
+  WU.uWet.value = key(t, [[80, 0], [86, 1], [103, 1], [110, 0]]);
+  WU.uSnow.value = key(t, [[103, 0], [124, 1]]);
+  SU.uRain.value = key(t, [[79, 0], [85, 0.5], [94, 0.72], [100, 0.5], [105, 0]]);
+  SU.uCalm.value = key(y, [[0, 0.6], [1.5, 1], [2.65, 1.3], [3.4, 0.7]]);
+  SU.uGlint.value = key(y, [[0, 0.5], [1.5, 1], [2.3, 0.9], [2.62, 0.05], [3.3, 0.1], [3.6, 0.8]]);
+  SU.uSky.value.setRGB(...sky); SU.uZen.value.setRGB(...zen); SU.uLight.value.copy(sun.color).multiplyScalar(sun.intensity); SU.uLightDir.value.copy(L);
+  // the lantern, lit as the light goes
+  const lamp = key(y, [[2.5, 0], [2.8, 1]]) * (0.93 + 0.07 * Math.sin(t * 9.1) * Math.sin(t * 5.3));
+  lampGlow.emissiveIntensity = 5 * lamp; lampLight.intensity = 14 * lamp;
+  lantern.getWorldPosition(SU.uLamp.value).y += 0.84; SU.uLampCol.value.setRGB(1, 0.55, 0.2).multiplyScalar(2.2 * lamp);
+  // the air: mist at dawn, haze in the rain, a clear cold night
+  if (brush.air) {
+    brush.air.uSunDir.value.copy(L);
+    brush.air.uAir.value.x = key(y, [[0, 26], [0.5, 60], [1.2, 400], [2.4, 300], [2.7, 45], [3.2, 70], [3.7, 250]]);
+    brush.air.uAir.value.y = key(y, [[0, 1.6], [1.2, 0.5], [2.7, 1.5], [3.7, 0.6]]);
+  }
+  // the fish
+  for (const f of koi) poseKoi(f, t, y);
+  // pads: small and bronze in spring, broad and green in summer, yellow then gone
+  padMat.color.setRGB(...key(y, [[0, [0.34, 0.26, 0.1]], [0.8, [0.2, 0.36, 0.09]], [1.5, [0.13, 0.36, 0.08]], [2.2, [0.2, 0.36, 0.07]], [2.7, [0.5, 0.36, 0.07]], [3.1, [0.3, 0.2, 0.08]]]));
+  for (const p of pads) {
+    const s = p.r * key(y + 0.12 * (p.late - 0.5), [[0, 0.38], [0.9, 0.82], [1.4, 1], [2.6, 1], [2.95, 0.7], [3.2, 0]]);
+    p.mesh.scale.setScalar(Math.max(s, 1e-4));
+    p.mesh.position.set(p.x + 0.02 * Math.sin(0.21 * t + p.ph), 0.008 + 0.004 * Math.sin(1.1 * t + p.ph), p.z + 0.02 * Math.cos(0.17 * t + p.ph));
+    p.mesh.rotation.set(0.02 * Math.sin(1.3 * t + p.ph), p.yaw + 0.06 * Math.sin(0.2 * t + p.ph), 0.02 * Math.cos(1.1 * t + p.ph));
+    p.mesh.visible = s > 0.002;
+  }
+  for (const l of lilies) {
+    const grown = smooth(1.02 + 0.05 * l.i, 1.22 + 0.05 * l.i, y) * (1 - smooth(2.3, 2.5, y)), b = smooth(1.14 + 0.05 * l.i, 1.42 + 0.05 * l.i, y) * (1 - smooth(2.15, 2.4, y));
+    l.g.visible = grown > 0.002; l.g.scale.setScalar(Math.max(grown, 1e-4)); l.g.position.y = 0.03 + 0.004 * Math.sin(1.1 * t + l.i);
+    for (const { p, open } of l.petals) p.rotation.x = Math.PI / 2 - lerp(86, open, b) * RAD;
+  }
+  // the bough: blossom, leaf, colour, fall
+  leafMat.color.setRGB(...key(y, [[0.5, [0.24, 0.44, 0.08]], [1.5, [0.1, 0.3, 0.06]], [2.1, [0.14, 0.3, 0.05]], [2.42, [0.78, 0.24, 0.04]], [2.9, [0.5, 0.13, 0.03]]]));
+  for (const tf of tufts) {
+    const bl = 1 - smooth(0.5 + 0.3 * tf.late, 0.75 + 0.3 * tf.late, y), lf = smooth(0.5 + 0.35 * tf.late, 0.95 + 0.2 * tf.late, y) * (1 - smooth(2.5 + 0.45 * tf.late, 2.62 + 0.45 * tf.late, y));
+    const sway = 1 + 0.03 * Math.sin(1.7 * t + tf.ph);
+    tf.blossom.visible = bl > 0.01; tf.blossom.scale.set(...tf.blossom.userData.r.map((r) => r * bl * sway));
+    tf.leaf.visible = lf > 0.01; tf.leaf.scale.set(...tf.leaf.userData.r.map((r) => r * lf * sway));
+  }
+  reedMat.color.setRGB(...key(y, [[0, [0.22, 0.4, 0.1]], [1.5, [0.14, 0.36, 0.08]], [2.4, [0.42, 0.4, 0.1]], [3, [0.5, 0.42, 0.2]]]));
+  for (const r of reeds) { r.m.rotation.z = 0.05 * Math.sin(1.3 * t + r.ph) + 0.03 * Math.sin(2.9 * t + r.ph); if (r.iris) r.iris.visible = y > 0.25 && y < 1.5; }
+  treeMat.color.setRGB(...key(y, [[0, [0.06, 0.13, 0.07]], [1.5, [0.035, 0.1, 0.045]], [2.4, [0.13, 0.1, 0.035]], [2.9, [0.07, 0.06, 0.04]], [3.5, [0.03, 0.04, 0.055]]]));
+  hedgeMat.color.setRGB(...key(y, [[0, [0.07, 0.15, 0.05]], [1.5, [0.05, 0.12, 0.04]], [2.5, [0.1, 0.12, 0.04]], [3.2, [0.06, 0.09, 0.05]]]));
+  for (const d of drifters) placeDrifter(d, t);
+  for (const f of flakes) placeFlake(f, t);
+  poseCamera(t);
+  // the ground: toned against the picture as the style has it, but deeper under the dark of the rain and the night
+  // (a pale ground behind dark trees shows between the marks), and light again when the paint is lifted at the end
+  brush.setGround({ value: key(t, [[0, 0.7], [76, 0.7], [90, 0.42], [124, 0.4], [133, 0.62]]), chroma: key(t, [[0, 0.6], [76, 0.6], [90, 0.4]]) });
+  brush.setLaid(laidAt(t));
+  brush.tick(dt);
+  brush.render(show);
+}
+
+// ---- playing it, or painting one frame ------------------------------------------------
+const $ = (id) => document.getElementById(id);
+let playing = !still, clock = +(q.get('t') || 0), prev = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+  if (playing) { clock = (clock + dt) % DUR; $('scrub').value = clock; }
+  at(clock);
+  $('when').textContent = `${clock.toFixed(1).padStart(5)} s · ${SEASON[Math.min(3, Math.floor(yearAt(clock)))]}`;
+  requestAnimationFrame(frame);
+}
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'pause' : 'play'; };
+$('scrub').oninput = (e) => { clock = +e.target.value; };
+addEventListener('resize', () => { if (FIXED) return; renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+if (!still) requestAnimationFrame(frame);
+/** For the harness: the frame at t seconds. Before a run that starts part-way, a few frames just before it settle the ground's tone. */
+window.koiAt = (t, show = 'paint') => { at(t, show); return { t, year: +yearAt(t).toFixed(3), marks: brush.stats.total, carriers: brush.stats.carriers }; };
+window.koi = { brush, koi, camera, scene, at, DUR, yearAt };
+window.koiReady = true;
+  </script>
+</body>
+</html>

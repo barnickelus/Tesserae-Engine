@@ -266,6 +266,7 @@ uniform float uGlow;       // how much of the ground thin paint lets through (br
 uniform vec2 uProj;        // the projection's x and y scale: a pixel's ray
 uniform vec3 uScumble;     // the sky (from this distance along the ray), how thin it is painted there (0 … 1), and
                            // whether the ground is left to show through it as it is (1) or mixed for (0)
+uniform float uLaid[5];    // how much of each pass has been laid so far (0 … 1): a painting part-way through
 attribute vec4 aA, aN, aF, aB, aP, aT;
 varying vec2 vST;          // along (0 lands … 1 lifts), across (−0.65 … 0.65 of the width)
 varying vec3 vCol;
@@ -378,7 +379,8 @@ void main() {
     }
   }
   // contrast where the eye is (brush.ts focusContrast): the colour pushed from its surround
-  col = max(colC + (col - colC) * (1.0 + uVision.w * (1.0 - lost)), 0.0);
+  // (held to a share of the colour itself, so a dark beside a glare is deepened, never put out)
+  col = clamp(colC + (col - colC) * (1.0 + uVision.w * (1.0 - lost)), col * 0.62, col * 1.6);
   Y = lum(col);
   // the passes that paint only where the picture asks; the drawing and the accents go where the eye is
   if (gate > 0.5 && gate < 1.5) vis *= mix(1.0, smoothstep(0.05, 0.18, contrast), uK2.w) * (1.0 - 0.85 * lost);   // detail: at edges
@@ -392,11 +394,19 @@ void main() {
   float coc = screen ? 0.0 : uAperture * uFocalPx * abs(depth - uFocus) / max(depth * uFocus, 1e-3);
   wpx = max(wpx + 0.5 * coc, 1.5); lpx = max(lpx + 0.5 * coc, wpx);
   float soft = clamp(max(max(min(clamp(aP.w * uK2.y, 0.0, 1.0), 0.08 + 8.0 / wpx), coc / wpx), 0.6 * lost), 0.0, 1.0);   // edgeSoftness: a big brush keeps a firm edge, unless it is lost
+  // a painting part-way through: each pass is laid mark by mark, from where the eye is outward (and by chance)
+  float laid = uLaid[int(pass + 0.5)];
+  if (laid < 1.0) {
+    float order = mix(fract(seed * 91.7 + 0.23), clamp(length((ndc - uGaze.xy) * vec2(0.5, 0.7)), 0.0, 1.0), 0.4);
+    vis *= smoothstep(order, order + 0.05, laid * 1.05);
+  }
   // value: fat over lean, lean darks
   float L = lstar(Y);
   float fat = 0.3 + 0.7 * smoothstep(0.25, 0.85, L);
   float lean = uLean + (1.0 - uLean) * smoothstep(0.1, 0.55, L);
   float opac = clamp(aT.y * uK0.y, 0.0, 1.0) * (pass > 0.5 && pass < 2.5 ? lean : 1.0) * vis * (1.0 - uScumble.y * skyK);   // darks thin in the masses, not in the drawing
+  // a mark that lays no paint (hidden, turned away, not asked for by the picture) is not drawn at all
+  if (opac < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   // tone, then the optical pair (brush.ts opticalPair, one side per mark)
   col *= exp2(aT.x + uK0.z);
   float amt = abs(aP.z) * uK2.x, sgn = sign(aP.z);
@@ -681,13 +691,15 @@ void main() {
  * `vision: { gaze: [cx, cy, rx, ry], field, far: [onset, full] }`: where the eye is (brush.ts lostness).
  * `sky`: the distance along the ray beyond which the picture is the sky (default: the far plane), for the
  * ground under the sky (setGround({ relation: 'sky', scumble })).
+ * `segments`: how many pieces a mark's quad bends in (default 10; 4 is enough for small marks, and every
+ * vertex reads the picture, so it costs in proportion).
  * Edges are found and contrast pushed inside the gaze ellipse at the focus distance; toward the edge of
  * sight (by `field`) and into the distance (ln depth ÷ focus from onset to full) they are lost. Move the
  * gaze with setGaze(cx, cy) as the subject moves. A style's `contour` lays strokes across the line of
  * sight (brush.ts viewContour) and its `punch` is the contrast where the eye is.
  */
 export function createBrushwork(THREE, { renderer, scene, camera, carriers = [], style, H = 1, budget = 1, focus = 3, aperture = 0, seed = 7,
-  vision = {}, air = null, sky = null }) {
+  vision = {}, air = null, sky = null, segments = 10 }) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const ref = new THREE.WebGLRenderTarget(size.x, size.y, {
     type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
@@ -704,6 +716,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uGaze: { value: new THREE.Vector4(...(vision.gaze || [0, 0.1, 0.55, 0.85])) },
     uVision: { value: new THREE.Vector4(vision.field ?? 1, ...(vision.far || [1.6, 4.2]), 0) },
     uContour: { value: 0 },
+    uLaid: { value: [1, 1, 1, 1, 1] },
     uGroundTex: { value: null }, uGlow: { value: 1 }, uScumble: { value: new THREE.Vector3(sky ?? camera.far * 0.999, 0, 0) },
     uGallery: { value: new THREE.Vector3(...style.gallery).normalize() }, uRelief: { value: style.relief }, uShow: { value: 0 }, uFade: { value: 1 }, uProj: { value: new THREE.Vector2(1, 1) },
   };
@@ -711,7 +724,7 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
     uniforms, vertexShader: VERT, fragmentShader: FRAG,
     transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
   });
-  const quad = new THREE.PlaneGeometry(1, 1, 10, 1);
+  const quad = new THREE.PlaneGeometry(1, 1, Math.max(1, Math.round(segments)), 1);   // a mark bends along its length: more segments, a smoother bend
   quad.translate(0.5, 0, 0);                         // x: 0 … 1 along, y: −0.5 … 0.5 across
   const canvasMat = new THREE.ShaderMaterial({
     uniforms: { uGroundTex: uniforms.uGroundTex, uRes: uniforms.uRes },
@@ -857,6 +870,11 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
      * for the picture otherwise than the style does; null for the style's own.
      */
     setGround(g) { keyOver = Array.isArray(g) ? [...g] : g ? { ...g } : null; keyJump = true; },
+    /**
+     * A painting part-way through: how much of each pass has been laid, 0 … 1 (block-in, masses, modelling,
+     * detail, accents). Marks land from where the eye is outward. [1, 1, 1, 1, 1] is the finished picture.
+     */
+    setLaid(laid) { for (let i = 0; i < 5; i++) uniforms.uLaid.value[i] = Math.min(1, Math.max(0, laid[i] ?? 1)); },
     /** A new style: every carrier is placed again. */
     setStyle(st) {
       style = st;

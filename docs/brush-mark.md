@@ -444,6 +444,41 @@ w.setCoat('rust');
   colour that answers it (the HUD, or `&coat=`). The marks read the picture,
   so a new colour needs no new placement.
 
+## A film: Koi, a year at the pond
+
+`examples/brushwork-koi.html` is a film, not a game: 138 seconds of a koi pond
+through one year, every frame painted in marks.
+
+- **It is painted in front of you.** The film opens on the bare toned canvas.
+  The passes are laid one after another (block-in, masses, modelling, drawing,
+  lights) while the fish already swim, and lifted again at the end.
+  `brush.setLaid([a0, a1, a2, a3, a4])` says how much of each pass is on the
+  canvas (0 to 1). A pass is laid mark by mark, nearest the gaze first.
+- **The year.** A spring dawn with mist and cherry petals; a summer noon with
+  lilies open and light netted on the bed; an autumn afternoon that turns to
+  rain; a winter night with snow, a lit stone lantern and the moon on the
+  water. Light, water, leaves and the ground's tone are keyed to the film's
+  time.
+- **Any frame alone.** Everything is a function of the time `t` (the fish
+  follow closed paths at a speed the season sets), so `koiAt(t)` draws any
+  frame without the ones before it. A long film can then be rendered in
+  parallel.
+- **On twos.** It is painted at 12 frames a second and shown at 24, each
+  painting held for two frames, as drawn animation is.
+
+```
+node tools/film/capture.mjs frames/ 0 1655        # f00000.jpg … (split the span over several runs to go faster)
+tools/film/koi-film.sh frames/ koi.mp4            # lettering, sound and the encode
+```
+
+`tools/film/koi-score.mjs` writes the sound: plucked strings, glass bells,
+pads, water, birds, rain, wind and the brush, all synthesised. `capture.mjs`
+skips frames already made, so a stopped run can be started again.
+
+Two things the film needed from the kit: `createBrushwork({ segments })`
+(pieces along a stroke; 4 is enough for small marks and quicker than 10), and
+marks that lay no paint are no longer rasterised at all.
+
 ## Rendering headless
 
 ```
