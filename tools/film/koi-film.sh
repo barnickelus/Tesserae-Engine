@@ -10,7 +10,7 @@ mkdir -p "$WORK"
 [ -f "$WORK/score.wav" ] || node "$HERE/koi-score.mjs" "$WORK/score.wav"
 [ -f "$WORK/title.png" ] || node "$HERE/koi-cards.mjs" "$WORK"
 card() { echo "[$1:v]format=rgba,fade=t=in:st=$2:d=$3:alpha=1,fade=t=out:st=$4:d=$5:alpha=1[c$1]"; }
-ffmpeg -hide_banner -loglevel warning -stats -y -framerate 12 -start_number ${START:-0} -i "$FRAMES/f%05d.jpg" \
+ffmpeg -hide_banner -loglevel error -y -framerate 12 -start_number ${START:-0} -i "$FRAMES/f%05d.jpg" \
   -loop 1 -t 142 -i "$WORK/title.png" -loop 1 -t 142 -i "$WORK/spring.png" -loop 1 -t 142 -i "$WORK/summer.png" \
   -loop 1 -t 142 -i "$WORK/autumn.png" -loop 1 -t 142 -i "$WORK/winter.png" -loop 1 -t 142 -i "$WORK/end.png" -i "$WORK/score.wav" \
   -filter_complex "[0:v]fps=24,tpad=stop_mode=clone:stop_duration=4,format=yuv444p[v0];
