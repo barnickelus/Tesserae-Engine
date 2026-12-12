@@ -797,7 +797,10 @@ function at(t, show = 'paint') {
   poseCamera(t);
   // the ground: toned against the picture as the style has it, but deeper under the dark of the rain and the night
   // (a pale ground behind dark trees shows between the marks), and light again when the paint is lifted at the end
-  brush.setGround({ value: key(t, [[0, 0.7], [76, 0.7], [90, 0.42], [124, 0.4], [133, 0.62]]), chroma: key(t, [[0, 0.6], [76, 0.6], [90, 0.4]]) });
+  // Before the first mark there is no picture to tone it against (the scene's mean sits between two earths and
+  // the tone would waver), so the bare canvas is held at the tone it has as the painting starts.
+  if (t < 2.32) brush.setGround([0.01695, 0.0459, 0.03528]);
+  else brush.setGround({ value: key(t, [[0, 0.7], [76, 0.7], [90, 0.42], [124, 0.4], [133, 0.62]]), chroma: key(t, [[0, 0.6], [76, 0.6], [90, 0.4]]) });
   brush.setLaid(laidAt(t));
   brush.tick(dt);
   brush.render(show);

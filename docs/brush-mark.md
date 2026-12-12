@@ -176,7 +176,8 @@ the blue vibrates against the orange.
 
 `&ground=sky | complement | key | earth | untoned` and the world's HUD menu switch
 the relation. `brush.setGround([r, g, b])` fixes the colour, and
-`brush.setGround(null)` gives the style's own. `&show=ground` paints the marks
+`brush.setGround(null)` gives the style's own. `brush.groundColour()` reads
+the ground as it now is (linear RGB), to hold a tone fixed. `&show=ground` paints the marks
 grey, so the ground shows in its colour wherever it comes through.
 
 ### Vision: found where the eye is, lost elsewhere

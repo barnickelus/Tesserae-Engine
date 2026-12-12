@@ -870,6 +870,8 @@ export function createBrushwork(THREE, { renderer, scene, camera, carriers = [],
      * for the picture otherwise than the style does; null for the style's own.
      */
     setGround(g) { keyOver = Array.isArray(g) ? [...g] : g ? { ...g } : null; keyJump = true; },
+    /** The ground's colour as it now is (linear RGB), e.g. to hold a toned ground fixed with setGround([r, g, b]). */
+    groundColour() { const px = new Uint16Array(4); renderer.readRenderTargetPixels(keyRT[keyI], 0, 0, 1, 1, px); return [0, 1, 2].map((i) => THREE.DataUtils.fromHalfFloat(px[i])); },
     /**
      * A painting part-way through: how much of each pass has been laid, 0 … 1 (block-in, masses, modelling,
      * detail, accents). Marks land from where the eye is outward. [1, 1, 1, 1, 1] is the finished picture.
