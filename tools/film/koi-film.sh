@@ -17,6 +17,6 @@ ffmpeg -hide_banner -loglevel error -y -framerate 12 -start_number ${START:-0} -
     $(card 1 0.6 1.2 5.2 1.6); $(card 2 15 1.2 20 1.4); $(card 3 41.5 1.2 46.5 1.4); $(card 4 71.5 1.2 77 1.4); $(card 5 104 1.2 109 1.4); $(card 6 137.7 1.2 140.4 1.2);
     [v0][c1]overlay=enable='between(t,0.5,7)'[v1]; [v1][c2]overlay=enable='between(t,14.9,21.5)'[v2]; [v2][c3]overlay=enable='between(t,41.4,48)'[v3];
     [v3][c4]overlay=enable='between(t,71.4,78.5)'[v4]; [v4][c5]overlay=enable='between(t,103.9,110.5)'[v5]; [v5][c6]overlay=enable='between(t,137.6,142)'[v6];
-    [v6]fade=t=in:st=0:d=0.7,fade=t=out:st=141.1:d=0.9,format=yuv420p[v]; [7:a]afade=t=out:st=140.5:d=1.5[a]" \
+    [v6]fade=t=in:st=0:d=0.7,fade=t=out:st=141.1:d=0.9,format=yuv420p[v]; [7:a]volume=3.2dB,alimiter=limit=0.84:attack=4:release=90:level=disabled,afade=t=out:st=140.5:d=1.5[a]" \
   -map "[v]" -map "[a]" -t ${T:-142} -r 24 -c:v libx264 -preset slow -crf ${CRF:-17} -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
   -c:a aac -b:a 320k -movflags +faststart "$OUT"
