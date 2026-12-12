@@ -47,6 +47,11 @@
       &coat=teal        the wayfarer's coat: teal | rust | ochre | plum | moss | slate (each with its own scarf)
       &air=0            no air; &visibility=220 (metres to 1/e), &humidity=0.5, &dust=0.25 (against the molecules)
       &still            no HUD; window.brushAt(t, show) walks the path to the tower at t seconds and paints it
+      &replay=rescue    (or lie, or the path of an export)
+                        a valley that runs itself (project-synapse, experiments/civ-world, exported by replay.py):
+                        its six villages built in this valley and its history played season by season, with a
+                        panel of what each village holds to be so (lib/civ-replay.js). rescue is seed 7 with the
+                        stranger who rescues; lie is seed 5 with the stranger who lies. In a still, window.civAt(season, village) paints one.
   -->
   <style>
     :root { color-scheme: dark; }
@@ -91,6 +96,8 @@ import { createWeather, weatherMaterial, TIME_NAMES, WEATHER_NAMES } from './lib
 import { createCreatures } from './lib/world-creatures.js';
 import { createAudio } from './lib/world-audio.js';
 import { createWayfarer, COATS, cycle as wayfarerCycle } from './lib/wayfarer.js';
+import { createCivReplay, civSites, riverRibbon, RIVER_COURSE, polyDist } from './lib/civ-replay.js';
+import { WEATHERS } from './lib/world-weather.js';
 
 const q = new URLSearchParams(location.search);
 const still = q.has('still');
@@ -99,6 +106,13 @@ let show = q.get('show') || 'paint';
 const COARSE = matchMedia('(pointer: coarse)').matches;
 const BUDGET = +(q.get('budget') || (COARSE ? 0.6 : 1));
 let view = q.get('view') === 'first' ? 'first' : 'third';
+// ?replay=: a valley that ran itself (project-synapse civ-world, exported by its replay.py), played back here
+// two runs come with it, by name: the stranger who rescues (seed 7) and the stranger who lies (seed 5)
+const RUNS = { rescue: 'data/civ/seed7-rescue.json', lie: 'data/civ/seed5-accusation.json' };
+const REPLAY = RUNS[q.get('replay')] || q.get('replay');
+const civData = REPLAY ? await fetch(REPLAY).then((r) => r.json()) : null;
+let civ = null;
+if (civData) view = 'third';
 
 // ---- noise: the world is a function of (x, z) -------------------------------
 const hash = (x, z) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -113,6 +127,8 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 const LAKE = [-26, -30], LAKE_R = 23, TOWER = [44, -70], WORLD_R = 138;
 const PATH = [[0, 4], [6, -10], [16, -26], [27, -44], [37, -60], [42, -66]];
+const RIVER = civData ? RIVER_COURSE : null;                                // the replay's villages want a stream
+const riverDist = (x, z) => (RIVER ? polyDist(RIVER, x, z) : 1e9);
 function pathDist(x, z) {
   let best = 1e9;
   for (let i = 0; i < PATH.length - 1; i++) {
@@ -128,6 +144,7 @@ function height(x, z) {
   h += smooth(95, 150, r) * 26;                                            // the valley's rim
   h += 11 * Math.exp(-((x - TOWER[0]) ** 2 + (z - TOWER[1]) ** 2) / 500);  // the tower's hill
   const dl = Math.hypot(x - LAKE[0], z - LAKE[1]);
+  if (RIVER) h -= 1.4 * smooth(5.5, 1.5, riverDist(x, z));                // the stream's bed
   h = h + (-3.2 - h) * smooth(LAKE_R, 8, dl);                             // the lake's bowl
   h = h + (Math.max(h, 1.5) - h) * smooth(16, 6, Math.hypot(x, z - 4));     // the start: dry, gentle
   return h;
@@ -255,6 +272,15 @@ for (let cx = -9; cx < 9; cx++) for (let cz = -9; cz < 9; cz++) {
     { dist: Infinity, opts: { scale: 24, last: 2, stretch: 2.6, brush: WATER, field: across, turn: 0.15 } },
   ], 'lake');
 }
+// the stream (the replay's)
+let riverMesh = null;
+if (RIVER) {
+  const g = riverRibbon(THREE, RIVER, height);
+  riverMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.06, 0.1, 0.11), roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide }));
+  riverMesh.receiveShadow = true; scene.add(riverMesh);
+  const along = () => [0.6, 0, -0.8];
+  painted(riverMesh, g, [{ dist: Infinity, opts: { scale: 6, last: 2, stretch: 2.4, brush: WATER, field: along, turn: 0.3 } }], 'river');
+}
 
 // mountains round the valley
 const mountainMat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.22, 0.2, 0.22), roughness: 1, side: THREE.DoubleSide });
@@ -309,7 +335,11 @@ const firs = [0, 1].map((s) => {
 });
 const rocks = [0, 1, 2, 3].map((s) => colored(lumpy(new THREE.DodecahedronGeometry(1, 1), 0.3, 1.1, s * 3), [0.3, 0.28, 0.25], 0.5, s));
 const obstacles = [];
+// the replay's villages, where their land is: placed before the woods so the woods leave them room
+const woods = (x, z) => fbm(x * 0.018 + 11, z * 0.018 - 4, 3);
+const civPlaces = civData ? civSites(civData, { height, lakeDist: (x, z) => Math.hypot(x - LAKE[0], z - LAKE[1]) - LAKE_R, riverDist, pathDist, woods, tower: TOWER, worldR: WORLD_R }) : [];
 const free = (x, z, r) => {
+  if (civPlaces.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 5 + r) || riverDist(x, z) < 3 + r) return false;
   if (Math.hypot(x, z) > WORLD_R - 8) return false;
   if (Math.hypot(x - LAKE[0], z - LAKE[1]) < LAKE_R + 2 || pathDist(x, z) < 3.5 || Math.hypot(x - TOWER[0], z - TOWER[1]) < 10 || Math.hypot(x, z - 4) < 9) return false;
   return obstacles.every(([ox, oz, or]) => Math.hypot(x - ox, z - oz) > or + r);
@@ -369,11 +399,13 @@ wx.set({}, true);
 
 // ---- sound and music (lib/world-audio.js), and the animals (lib/world-creatures.js) -----------------
 const audio = createAudio();
-audio.setScene({ time: wx.time, weather: wx.weather });
+// the sound knows five weathers; others (a replay's storm, frost or drought) are heard as the nearest
+const heard = (w) => w === 'storm' ? 'rain' : w === 'frost' || w === 'drought' ? 'clear' : w;
+audio.setScene({ time: wx.time, weather: heard(wx.weather) });
 wx.onFlash = (delay) => audio.thunder(delay);
 const life = createCreatures(THREE, { scene, brush, partOf, height, blocked, lake: LAKE, lakeR: LAKE_R, worldR: WORLD_R, rand: mulberry32(77), call: (k, p) => audio.call(k, p) });
 function setScene(s, instant = false) {
-  wx.set(s, instant); audio.setScene({ time: wx.time, weather: wx.weather });
+  wx.set(s, instant); audio.setScene({ time: wx.time, weather: heard(wx.weather) });
   const t = document.getElementById('time'), w = document.getElementById('weather');
   if (t) t.value = wx.time; if (w) w.value = wx.weather;
 }
@@ -405,9 +437,9 @@ function pose(dt) {
   wf.pose(dt, me, { lookAt: glance, night: wx.time === 'night', wind: [0.6, 0.25] });
 }
 const ahead = new THREE.Vector3();
+const anchor = new THREE.Vector3();
 function place() {
-  wayfarer.position.set(me.x, me.y, me.z);
-  wayfarer.rotation.y = me.yaw;
+  if (!civ) { wayfarer.position.set(me.x, me.y, me.z); wayfarer.rotation.y = me.yaw; }   // (in the replay the wayfarer is the stranger)
   if (view === 'first') return placeFirst();
   const tx = me.x, ty = me.y + 1.45, tz = me.z;
   const cp = Math.cos(cam.pitch);
@@ -416,7 +448,7 @@ function place() {
   camera.position.set(cx, cy, cz); camera.lookAt(tx, ty + 0.9, tz);     // the wayfarer low in the frame, the land ahead
   sky.position.copy(camera.position);
   sun.position.set(me.x + SUN.x * 110, me.y + SUN.y * 110, me.z + SUN.z * 110); sun.target.position.set(me.x, me.y, me.z);
-  brush.uniforms.uFocus.value = camera.position.distanceTo(wayfarer.position) + 0.5;
+  brush.uniforms.uFocus.value = camera.position.distanceTo(civ ? anchor.set(me.x, me.y + 1, me.z) : wayfarer.position) + 0.5;
   // the eye rests between the wayfarer and the way ahead: found there, lost toward the edges of sight
   camera.updateMatrixWorld();
   const g = gazeAt.set(me.x, me.y + 1.1, me.z).project(camera);
@@ -483,6 +515,7 @@ const keys = {};
 addEventListener('keydown', (e) => {
   keys[e.code] = true; if (e.code === 'Space') e.preventDefault();
   if (e.repeat) return;
+  if (civ && ['KeyV', 'KeyT', 'KeyY'].includes(e.code)) return;      // the replay sets the view, the time and the weather
   if (e.code === 'KeyV') setView(view === 'first' ? 'third' : 'first');
   if (e.code === 'KeyT') setScene({ time: TIME_NAMES[(TIME_NAMES.indexOf(wx.time) + 1) % TIME_NAMES.length] });
   if (e.code === 'KeyY') setScene({ weather: WEATHER_NAMES[(WEATHER_NAMES.indexOf(wx.weather) + 1) % WEATHER_NAMES.length] });
@@ -515,7 +548,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 const up = (e) => { if (touch.stick && e.pointerId === touch.stick.id) { touch.stick = null; touch.move = [0, 0]; } if (drag && e.pointerId === drag.id) drag = null; };
 renderer.domElement.addEventListener('pointerup', up); renderer.domElement.addEventListener('pointercancel', up);
-addEventListener('wheel', (e) => { if (view === 'third') cam.dist = Math.max(2.5, Math.min(14, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
+addEventListener('wheel', (e) => { if (view === 'third') cam.dist = Math.max(2.5, Math.min(civ ? 90 : 14, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
 function input() {
   let x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   let z = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -572,6 +605,18 @@ function adapt(dt) {
 }
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
+// ---- the replay ------------------------------------------------------------------
+if (civData) {
+  wayfarer.userData.pose = (dt, st) => wf.pose(dt, st, { night: wx.time === 'night', wind: [0.6, 0.25] });
+  civ = createCivReplay(THREE, { data: civData, sites: civPlaces, scene, brush, partOf, painted, height, riverDist,
+    lakeDist: (x, z) => Math.hypot(x - LAKE[0], z - LAKE[1]) - LAKE_R, brushes: { STONE, FOLIAGE, GRASS }, wx, WEATHERS, setScene, me, cam,
+    wayfarer, materials: { terrain: terrainMat, leaf: leafMat }, river: riverMesh,
+    others: Object.entries(RUNS).filter(([, f]) => f !== REPLAY).map(([k]) => ({ label: k === 'lie' ? 'the valley with the lying stranger' : 'the valley with the rescuing stranger', href: `?replay=${k}` })) });
+  for (const id of ['view', 'time', 'weather', 'coat']) $(id).style.display = 'none';
+  $('help').textContent = 'drag to turn round · wheel to come nearer or go back · M music · N sound';
+  document.querySelector('#hud b').textContent = 'brushwork · a valley that runs itself';
+}
+
 // ---- go ------------------------------------------------------------------------
 pose(0); setView(view);
 life.update(1e-3, { me, time: wx.time, weather: wx.weather, camera });
@@ -581,7 +626,7 @@ function frame(now) {
   const raw = Math.max(1e-3, (now - last) / 1000), dt = Math.min(0.05, raw); last = now;
   fps += (1 / raw - fps) * 0.1;                                           // real frames, not the capped step
   const before = { phase: me.phase, air: me.air };
-  step(dt, input());
+  if (civ) { civ.update(dt); place(); } else step(dt, input());
   life.update(dt, { me, time: wx.time, weather: wx.weather, camera, pixelRatio: renderer.getPixelRatio() });
   wx.update(dt);
   hear(dt, before);
@@ -620,8 +665,16 @@ window.brushAt = (t, sh = show) => {
   return brush.stats;
 };
 window.brush = { brush, stats: brush.stats, lod, me, cam, blocked, height, setView, setScene, wx, life, audio, wf, camera };
+// for the harness, in the replay: civAt(season, village) shows that season with the eye on that village
+if (civ) window.civAt = (t, village = null, settle = 2.5, sh = show) => {
+  civ.seek(t); if (village !== null) civ.focus(village);
+  civ.playing = false;
+  for (let k = 0; k < settle * 30; k++) { civ.update(1 / 30); wx.update(1 / 30); place(); updateLOD(1e9); brush.tick(1 / 30); }
+  place(); wx.update(0); brush.render(sh);
+  return { year: Math.floor(t / 4), focus: civ.state.focus };
+};
 window.brushReady = true;
-if (still) window.brushAt(+(q.get('t') || 0));
+if (still && !civ) window.brushAt(+(q.get('t') || 0));
   </script>
 </body>
 </html>

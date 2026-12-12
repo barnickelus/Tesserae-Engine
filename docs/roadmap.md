@@ -1207,6 +1207,13 @@
       lantern); planted feet by two-bone IK, on slopes too; cloth on springs;
       a head that looks at the animals; a lantern held up at night; a brush per
       material; six coats.
+- [x] **A valley that runs itself, painted** (`?replay=`, `lib/civ-replay.js`):
+      a history from project-synapse's civ-world (six villages, beliefs with
+      their sources, customs, a stranger) played season by season in the
+      valley: houses fill and empty with the living, feasts and rites are
+      gathered, raids come at night, the weather is the world's own. A panel
+      shows what each village holds to be so, how one person came to know it,
+      and the true record beside it. The viewer shows; the Python world decides.
 - [ ] Tess scenes in Cycles' light (`--engine brush`).
 
 ## Backlog

@@ -272,8 +272,8 @@ export function createWeather(THREE, { renderer, scene, camera, brush, sun, hemi
     U.uTime.value += dt; FU.uTime.value += dt;
     FU.uPx.value = renderer.getPixelRatio();
     camera.updateMatrixWorld(); FU.uCamRot.value.setFromMatrix4(camera.matrixWorld);
-    // lightning, in the rain: a flicker or two, and thunder after
-    if (ctl.weather === 'rain') {
+    // lightning, in the rain (or a storm): a flicker or two, and thunder after
+    if ((WEATHERS[ctl.weather]?.rain || 0) > 0) {
       flashT -= dt;
       if (flashT < 0) { flashT = 12 + rand() * 25; flash = 1; ctl.onFlash?.(0.8 + rand() * 3.5); }
     }
