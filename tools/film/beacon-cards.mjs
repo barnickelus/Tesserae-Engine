@@ -66,7 +66,7 @@ const cards = {
   kao: [236.2, 0.7, 243.0, 0.8, tag('1966', 'Charles Kao: light in a strand of glass')],
   y1988: [263.4, 0.7, 266.6, 0.7, tag('1988', 'TAT-8, the first fibre across the Atlantic', 1)],
   cables: [268.2, 0.7, 276.0, 0.8, tag('today', 'nearly 600 cables on the sea floor · over 97% of what crosses an ocean', 1)],
-  bits: [282.4, 0.6, 288.0, 0.8, tag('1 · 0', 'light on · light off', 1)],
+  bits: [282.4, 0.6, 288.0, 0.8, tag(`<span style="font-family:'DejaVu Serif',serif;letter-spacing:.12em">1 · 0</span>`, 'light on · light off', 1)],
   litho: [294.8, 0.7, 301.2, 0.8, tag('photolithography', 'printing with ultraviolet light')],
   onoff: [308.9, 0.6, 311.4, 0.8, say('On, or off.')],
   end: [350.6, 1.2, 355.0, 1.2, `<div class="c ink"><div class="e0">Why the Internet<br>Is Still a Signal Fire</div><div class="r"></div><div class="e1">every frame painted one mark at a time, by a program</div><div class="e2">narrated by a synthetic voice</div></div>`],

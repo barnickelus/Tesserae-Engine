@@ -714,7 +714,7 @@ BUILD.torches = () => {
   const front = CX.map((cx) => { const L = new THREE.PointLight(0xff8a3a, 0, 260, 2); L.position.set(cx, 31, 7); g.add(L); return L; });
   const back = CX.map((cx) => { const L = new THREE.PointLight(0xff8a3a, 0, 120, 2); L.position.set(cx, 25, -5); g.add(L); return L; });
   // what is shown when: [seconds into the picture, raised on the left, raised on the right]
-  const SEQ = [[0, 5, 5], [12.1, 0, 0], [13.8, 2, 0], [15.1, 2, 4], [18.5, 0, 0]];   // all ten shown first: five and five
+  const SEQ = [[0, 5, 5], [12.9, 0, 0], [13.8, 2, 0], [15.1, 2, 4], [18.5, 0, 0]];   // all ten shown first: five and five
   [[3, 1], [1, 5], [4, 3], [2, 2], [5, 4], [1, 3], [3, 5], [4, 1], [2, 4], [5, 2], [1, 1]].forEach(([r, c], n) => { SEQ.push([19.4 + n * 2.0, r, c], [19.4 + n * 2.0 + 1.5, 0, 0]); });
   function update(t, S, u) {
     const T = t - S.t; let k = 0; while (k + 1 < SEQ.length && T >= SEQ[k + 1][0]) k++;
