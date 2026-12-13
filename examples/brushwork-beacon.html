@@ -444,7 +444,7 @@ BUILD.coast = () => {
   // a warship lying off the point, broadside on, with a signal lamp on the bridge
   const ship = new THREE.Group(); { const az = 15.2 * RAD, d = 590; ship.position.set(d * Math.sin(az), 0, -d * Math.cos(az)); ship.rotation.y = -az; } g.add(ship);
   const hull = new THREE.Mesh(boxes([[0, 1.5, 0, 44, 3.4, 6], [23.5, 2.1, 0, 4, 2.2, 3.4], [-1, 4.6, 0, 17, 2.8, 4.6], [4, 7, 0, 6, 2, 4], [-4.5, 7.6, 0, 2.4, 4.6, 2.4], [-9.5, 7.2, 0, 2.4, 3.8, 2.4], [13.5, 4, 0, 6, 1.6, 4.4], [-16, 4, 0, 6, 1.6, 4.4], [4.5, 12.5, 0, 0.5, 9, 0.5], [4.5, 14, 0, 5, 0.3, 0.3]]),
-    M([0.07, 0.075, 0.085], { roughness: 0.6 })); ship.add(hull); paint(hull, { brush: METAL, scale: 1.1, last: 3 });
+    M([0.07, 0.075, 0.085], { roughness: 0.6, emissive: new THREE.Color(0.036, 0.044, 0.064) })); ship.add(hull); paint(hull, { brush: METAL, scale: 1.1, last: 3 });
   const shipLamp = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 1.3), GLOW([0, 0, 0])); shipLamp.position.set(7.4, 8.6, 2.6); ship.add(shipLamp); paint(shipLamp, { brush: DAB, scale: 0.7, last: 3 });
   const shipHalo = halo(ship, [1, 0.95, 0.8]); shipHalo.position.copy(shipLamp.position);
   const shipAt = V(0, 0, 0), shipSays = morse('-.-. --.- -.. .', 0.19);
@@ -468,7 +468,7 @@ BUILD.coast = () => {
     lamp.material.color.setRGB(11 * lh + (draw ? 0.5 : 0.01), 9.6 * lh + (draw ? 0.5 : 0.01), 7 * lh + (draw ? 0.5 : 0.012)); setHalo(lampHalo, tele ? 30 : 90, lh * (tele ? 0.7 : 0.8));
     U.uLP.value[5].copy(lampAt); U.uLC.value[5].setRGB(3.4, 3.0, 2.2).multiplyScalar(lh);
     ship.visible = tele;
-    if (tele) { const sg = shipSays(T - 9.4); shipLamp.material.color.setRGB(0.03 + 12 * sg, 0.03 + 11 * sg, 0.03 + 8.5 * sg); setHalo(shipHalo, 15, 0.75 * sg); shipLamp.getWorldPosition(shipAt); U.uLP.value[0].copy(shipAt); U.uLC.value[0].setRGB(2.4, 2.2, 1.7).multiplyScalar(sg); }
+    if (tele) { const sg = shipSays(T - 9.4); shipLamp.material.color.setRGB(0.03 + 12 * sg, 0.03 + 11 * sg, 0.03 + 8.5 * sg); setHalo(shipHalo, 6.5, 0.6 * sg); shipLamp.getWorldPosition(shipAt); U.uLP.value[0].copy(shipAt); U.uLC.value[0].setRGB(2.4, 2.2, 1.7).multiplyScalar(sg); }
     wide.visible = !tele; tele_.visible = tele;
     const ground = draw ? null : [0.012, 0.015, 0.026];
     if (mode === 'near') return { p: EYE, q: view(lerp(-19.4, -20.4, u), lerp(-2.0, -2.6, u)), fov: lerp(21.5, 18.5, u), focus: 130, ground };
@@ -701,11 +701,11 @@ BUILD.torches = () => {
   for (let c = 0; c < courses; c++) for (let k = -12; k <= 12; k++) { const v = 0.7 + 0.6 * R(); bl.push([k * bw + (c % 2 ? bw / 2 : 0), (c + 0.5) * Hh / courses, 4.1 - 0.3 * R(), bw - 0.35, Hh / courses - 0.3, 0.8, 0.5 * v, 0.46 * v, 0.4 * v]); }
   for (let k = -10; k <= 10; k++) bl.push([k * 12, 22.2, 3.2, 6.6, 4.4, 2.4, 0.46, 0.42, 0.37]);
   const wall = new THREE.Mesh(boxes(bl), VC({ roughness: 1 })); g.add(wall); paint(wall, { brush: STONE, scale: 1.5, last: 2 }); paint(wall, { brush: STONE, scale: 2.6, first: 3 });
-  const CX = [-31, 31], RISE = 5.4;
+  const CX = [-31, 31], REST = 12.4, RISE = 7.2;
   const screens = new THREE.Mesh(boxes(CX.flatMap((cx) => [[cx, 23.7, 0, 25, 7.4, 0.7, 0.17, 0.11, 0.06], [cx - 12.6, 24, 0, 0.9, 8.4, 1.1, 0.1, 0.07, 0.04], [cx + 12.6, 24, 0, 0.9, 8.4, 1.1, 0.1, 0.07, 0.04]])), VC({ roughness: 0.9 })); g.add(screens); paint(screens, { brush: PLANK, scale: 0.9, last: 3 });
   const fg = FLAME_GEO.clone().scale(1.7, 1.7, 1.7), fp = partOf(fg), outM = GLOW([7, 2.4, 0.4]), inM = GLOW([10, 6.5, 2.2]), poleGeo = new THREE.BoxGeometry(0.4, 9, 0.4).translate(0, 4.5, 0), wood = M([0.1, 0.07, 0.04]);
   const torch = CX.map((cx) => Array.from({ length: 5 }, (_, i) => {
-    const b = new THREE.Group(); b.position.set(cx + (i - 2) * 4.6, 14.2, -2.4); g.add(b);
+    const b = new THREE.Group(); b.position.set(cx + (i - 2) * 4.6, REST, -2.4); g.add(b);
     const pole = new THREE.Mesh(poleGeo, wood); b.add(pole); paint(pole, { brush: PLANK, scale: 0.35, last: 3 });
     const fl = [outM, inM].map((mat, j) => { const m = new THREE.Mesh(fg, mat); m.position.y = 9; b.add(m); brush.add(m, fp, { brush: DAB, scale: 0.45, key: 'torch' }); return m; });
     const hl = halo(b, [1, 0.5, 0.16]); hl.position.y = 10.6;
@@ -722,7 +722,7 @@ BUILD.torches = () => {
     torch.forEach((grp, side) => {
       let up = 0;
       grp.forEach((o, i) => {
-        const r = lerp(i < was[side + 1] ? 1 : 0, i < cur[side + 1] ? 1 : 0, f); up += r; o.b.position.y = 14.2 + RISE * r;
+        const r = lerp(i < was[side + 1] ? 1 : 0, i < cur[side + 1] ? 1 : 0, f); up += r; o.b.position.y = REST + RISE * r;
         o.fl.forEach((m, j) => { const w = 0.8 + 0.22 * Math.sin(t * (7 + j * 1.7) + i * 2 + side), hgt = (j ? 1.0 : 1.5) * (0.85 + 0.3 * Math.sin(t * (9.3 + j * 2.1) + i + side * 3)); m.scale.set(w * (j ? 0.8 : 1.3) * lit, hgt * lit, w * (j ? 0.8 : 1.3) * lit); m.rotation.y = t * 1.3 + i; m.visible = lit > 0.03; });
         setHalo(o.hl, 8 + 6 * r, lit * (0.25 + 0.5 * r));
       });
@@ -777,10 +777,11 @@ BUILD.hills = () => {
   const near = chappe(ms[0].mesh, 1); near.t.position.y = ms[0].top - 0.6;
   const far = chappe(ms[2].mesh, 1.15); far.t.position.y = ms[2].top - 0.8;
   // the wire
-  const pts = Array.from({ length: 17 }, (_, k) => V(-34 + k * 9.5, 0, -34 - k * 54)), pb = [];
-  for (const p of pts) pb.push([p.x, 5.6, p.z, 0.75, 11.2, 0.75, 0.08, 0.06, 0.045], [p.x, 10.2, p.z, 4.4, 0.5, 0.5, 0.08, 0.06, 0.045]);
+  const gy = (x, z) => Math.max(0, ...ms.map((m) => (m.covers(x, z) ? m.hy(x - m.x, z - m.z) : 0)));
+  const pts = Array.from({ length: 16 }, (_, k) => { const x = -34 + k * 8.2, z = -62 - k * 31; return V(x, gy(x, z) - 0.5, z); }), pb = [];
+  for (const p of pts) pb.push([p.x, p.y + 5.6, p.z, 0.75, 11.2, 0.75, 0.08, 0.06, 0.045], [p.x, p.y + 10.2, p.z, 4.4, 0.5, 0.5, 0.08, 0.06, 0.045]);
   const poles = new THREE.Mesh(boxes(pb), VC({ roughness: 1 })); g.add(poles); paint(poles, { brush: PLANK, scale: 0.6, last: 3 });
-  const wl = []; for (let k = 0; k + 1 < pts.length; k++) for (const dx of [-1.9, 1.9]) wl.push([V(pts[k].x + dx, 10.6, pts[k].z), V(pts[k + 1].x + dx, 10.6, pts[k + 1].z), 0.13]);
+  const wl = []; for (let k = 0; k + 1 < pts.length; k++) for (const dx of [-1.9, 1.9]) wl.push([V(pts[k].x + dx, pts[k].y + 10.6, pts[k].z), V(pts[k + 1].x + dx, pts[k + 1].y + 10.6, pts[k + 1].z), 0.13]);
   const wireGeo = ribbons(wl), wires = new THREE.Mesh(wireGeo, M([0.02, 0.02, 0.02], { side: THREE.DoubleSide })); g.add(wires); brush.add(wires, partOf(twoSided(wireGeo)), { brush: PLANK, scale: 0.4, flow: 'fall', turn: 0.1, last: 3 });
   const VD = dirOf(4, 8);
   const skyDay = domeMarks(g, EYE, VD, -84, -52, 62, -3, 56, 11), skyWet = domeMarks(g, EYE, VD, -24, -52, 62, -3, 56, 10, { stretch: 2.6 });
