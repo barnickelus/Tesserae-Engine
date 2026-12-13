@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Is and Is Not</title>
+  <!--
+    brushwork-mark.html: "Is and Is Not", a short film on marks and light, painted live in brush marks
+    (examples/lib/brush-kit.js, docs/brush-mark.md). Everything is a function of the time, so any frame can
+    be painted by itself (window.markAt(t)), and the page plays it through otherwise.
+
+    Nine pictures on four small sets, each set built when it is first wanted:
+      the coast    a drawing on white paper: the marks are the dark, the sun is the paper left alone.
+                   Then the same view by night on a dark ground: a beacon fire is lit, the next hill answers,
+                   the chain runs out to a lighthouse, which flashes its name (short, short, long).
+      the mask     light through a stencil, brought down through a lens onto a wafer, die after die.
+      the chip     low over the finished chip: lights that are on or off.
+      the candle   a still life on a dark ground, the lights laid last and thickest; then the same picture
+                   seen one channel at a time (the engine's own data views: size, thickness, contrast, focus).
+    The last picture is the drawing again, and the eye goes into the sun until there is only paper.
+
+      &budget=1         marks × (fewer, bigger marks below 1)
+      &w=1920&h=1080    a fixed canvas (otherwise the window)
+      &still            no playback: window.markAt(t, show) paints the frame at t seconds
+      &t=20             where playback starts
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e7e0d4; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 12px; bottom: 12px; right: 12px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 8px;
+      background: rgba(22,16,10,.6); border: 1px solid rgba(255,230,200,.12); }
+    #hud button { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+    #hud input { flex: 1; accent-color: #e9c58f; }
+    #when { min-width: 16em; font-variant-numeric: tabular-nums; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud"><button id="play">pause</button><span id="when">—</span><input id="scrub" type="range" min="0" max="174" step="0.05" value="0" aria-label="time"></div>
+  <script type="module">
+import * as THREE from 'three';
+import { createBrushwork, STYLES, mulberry32 } from './lib/brush-kit.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+const FIXED = q.get('w') ? [+q.get('w'), +(q.get('h') || 1080)] : null;
+const BUDGET = +(q.get('budget') || 1);
+const DUR = 174;
+
+// ---- small tools ---------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2, RAD = Math.PI / 180;
+const h2 = (x, y, s = 0) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+function vnoise(x, y, s = 0) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return lerp(lerp(h2(xi, yi, s), h2(xi + 1, yi, s), u), lerp(h2(xi, yi + 1, s), h2(xi + 1, yi + 1, s), u), v);
+}
+const fbm = (x, y, s = 0) => (vnoise(x, y, s) + 0.5 * vnoise(x * 2.1, y * 2.1, s + 1) + 0.25 * vnoise(x * 4.3, y * 4.3, s + 2)) / 1.75;
+const pulse = (a, b, t, r = 0.12) => smooth(a - r, a, t) * (1 - smooth(b, b + r, t));
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+/** A direction from its elevation and azimuth in degrees (azimuth 0 looks down −z, 90 down +x). */
+const dirOf = (el, az) => V(Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD));
+
+// ---- the nine pictures -------------------------------------------------------------
+const SHOTS = [
+  { t: 0, name: 'the paper', set: 'coast', draw: true },
+  { t: 24, name: 'the fire', set: 'coast' },
+  { t: 40, name: 'the chain', set: 'coast' },
+  { t: 58, name: 'the name', set: 'coast' },
+  { t: 76, name: 'the mask', set: 'mask' },
+  { t: 92, name: 'the chip', set: 'chip' },
+  { t: 108, name: 'the candle', set: 'candle' },
+  { t: 126, name: 'the channels', set: 'candle' },
+  { t: 148, name: 'the sun', set: 'coast', draw: true },
+];
+const shotAt = (t) => { let s = 0; for (let i = 0; i < SHOTS.length; i++) if (t >= SHOTS[i].t) s = i; return s; };
+/** The candle picture's data views, three seconds each (tone and colour are made from the paint afterwards). */
+const CHANNELS = [[126, 'size'], [129, 'impasto'], [132, 'paint'], [135, 'paint'], [138, 'contrast'], [141, 'lost'], [144, 'paint']];
+const showAt = (t) => { let v = 'paint'; if (t >= 126 && t < 148) for (const [t0, name] of CHANNELS) if (t >= t0) v = name; return v; };
+
+// ---- renderer, scene ------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(FIXED ? 1 : Math.min(1.5, devicePixelRatio));
+renderer.setSize(...(FIXED || [innerWidth, innerHeight]));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0, 0, 0);
+const aspect = FIXED ? FIXED[0] / FIXED[1] : innerWidth / innerHeight;
+const camera = new THREE.PerspectiveCamera(36, aspect, 0.5, 1600);
+
+// ---- the brushwork ----------------------------------------------------------------
+const PAPER = [2.5, 2.36, 2.08];                                 // white paper, before the tone curve
+const DRAW = { ...STYLES.sketch, name: 'draw', ground: PAPER };  // a drawing: dry marks on paper that stays the colour it is
+const OIL = STYLES.oil;
+let styleNow = OIL;
+const brush = createBrushwork(THREE, { renderer, scene, camera, style: OIL, H: 40, budget: BUDGET, focus: 150, aperture: 0, segments: +(q.get('segments') || 4), sky: 1000,
+  vision: { gaze: [0, 0.05, 0.95, 0.95], field: 0.5, far: [2.6, 5.5] } });
+const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
+const paint = (mesh, opts = {}) => brush.add(mesh, partOf(mesh.geometry), opts);
+// each material's own brush
+const WATER = { speed: [0.8, 0.12], texture: [0.4, 0.15], impasto: [0.25, 0.12], curve: [0.1, 0.08], blend: [0.03, 0.03] };
+const SKY = { speed: [0.7, 0.15], texture: [0.6, 0.2], impasto: [0.12, 0.08], curve: [0.1, 0.08], blend: [0.03, 0.03], edge: [0.5, 0.2] };
+const STONE = { speed: [0.3, 0.15], texture: [0.85, 0.1], impasto: [0.45, 0.15], curve: [0.05, 0.05] };
+const TURF = { speed: [0.35, 0.15], texture: [0.65, 0.2], impasto: [0.4, 0.2], tone: [0, 0.1], blend: [0.03, 0.03] };
+const WALL = { speed: [0.45, 0.15], texture: [0.55, 0.15], impasto: [0.5, 0.15], curve: [0.04, 0.04] };
+const PLANK = { speed: [0.6, 0.15], texture: [0.6, 0.15], impasto: [0.4, 0.15], curve: [0.1, 0.08] };
+const CLOTH = { speed: [0.7, 0.15], texture: [0.5, 0.15], impasto: [0.5, 0.15], curve: [0.25, 0.15] };
+const METAL = { speed: [0.5, 0.2], texture: [0.3, 0.15], impasto: [0.45, 0.15], curve: [0.06, 0.05], blend: [0.04, 0.03] };
+const DAB = { speed: [0.3, 0.15], texture: [0.4, 0.2], impasto: [0.85, 0.12], curve: [0.2, 0.2], opacity: [0.97, 0.03] };
+
+// ---- geometry helpers --------------------------------------------------------------
+/** A grid of rows × cols points → an indexed surface. at(i, j) → [x, y, z]; colour(i, j) → [r, g, b] (optional). */
+function surface(rows, cols, at, colour) {
+  const P = [], C = [], I = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { P.push(...at(i, j)); if (colour) C.push(...colour(i, j)); }
+  for (let i = 0; i < rows - 1; i++) for (let j = 0; j < cols - 1; j++) { const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1; I.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  if (colour) g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setIndex(I); g.computeVertexNormals();
+  return g;
+}
+const flip = (g) => { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.computeVertexNormals(); return g; };
+/** Make a surface's normals face away from a point (flip the winding if they don't). */
+function outward(g, c) {
+  const P = g.getAttribute('position'), N = g.getAttribute('normal');
+  let dot = 0;
+  for (let i = 0; i < P.count; i += 3) dot += (P.getX(i) - c.x) * N.getX(i) + (P.getY(i) - c.y) * N.getY(i) + (P.getZ(i) - c.z) * N.getZ(i);
+  return dot < 0 ? flip(g) : g;
+}
+const faceUp = (g) => { const N = g.getAttribute('normal'); let s = 0; for (let i = 0; i < N.count; i++) s += N.getY(i); return s < 0 ? flip(g) : g; };
+/** A surface of revolution: profile [[r, y], …] from the foot up; colour(y) optional. */
+function lathe(profile, sides = 36, colour) {
+  return outward(surface(profile.length, sides + 1, (i, j) => { const a = (j / sides) * TAU, [r, y] = profile[i]; return [r * Math.cos(a), y, r * Math.sin(a)]; },
+    colour ? (i) => colour(profile[i][1]) : undefined), V(0, profile[Math.floor(profile.length / 2)][1], 0));
+}
+/** Many boxes as one geometry: [[x, y, z, sx, sy, sz, r, g, b], …] (centre, size, colour). */
+function boxes(items) {
+  const T = new THREE.BoxGeometry(1, 1, 1), tp = T.getAttribute('position').array, tn = T.getAttribute('normal').array, ti = T.index.array, n = items.length;
+  const P = new Float32Array(n * 72), N = new Float32Array(n * 72), C = new Float32Array(n * 72), I = new Uint32Array(n * 36);
+  items.forEach(([x, y, z, sx, sy, sz, r = 1, g = 1, b = 1], k) => {
+    for (let v = 0; v < 24; v++) {
+      const o = k * 72 + v * 3;
+      P[o] = x + tp[v * 3] * sx; P[o + 1] = y + tp[v * 3 + 1] * sy; P[o + 2] = z + tp[v * 3 + 2] * sz;
+      N[o] = tn[v * 3]; N[o + 1] = tn[v * 3 + 1]; N[o + 2] = tn[v * 3 + 2]; C[o] = r; C[o + 1] = g; C[o + 2] = b;
+    }
+    for (let v = 0; v < 36; v++) I[k * 36 + v] = k * 24 + ti[v];
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  g.setIndex(new THREE.BufferAttribute(I, 1));
+  return g;
+}
+/** Both faces of a thin thing, each with its own normal: marks only sit on a face that looks at the eye. */
+function twoSided(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo, P = g.getAttribute('position').array, N = g.getAttribute('normal').array;
+  const n = P.length, P2 = new Float32Array(n * 2), N2 = new Float32Array(n * 2);
+  P2.set(P); N2.set(N);
+  for (let t = 0; t < n; t += 9) for (let k = 0; k < 3; k++) {
+    const src = t + [0, 2, 1][k] * 3, dst = n + t + k * 3;
+    for (let c = 0; c < 3; c++) { P2[dst + c] = P[src + c]; N2[dst + c] = -N[src + c]; }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(P2, 3)); out.setAttribute('normal', new THREE.BufferAttribute(N2, 3));
+  return out;
+}
+/** A patch of a dome seen from inside (its normals look at the centre), in the frame of a carrier turned by Qi. */
+function domePart(az0, az1, el0, el1, step, R, Qi) {
+  const cols = Math.ceil((az1 - az0) / step) + 1, rows = Math.ceil((el1 - el0) / step) + 1, P = new Float32Array(rows * cols * 3), N = new Float32Array(rows * cols * 3), I = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const v = dirOf(lerp(el0, el1, i / (rows - 1)), lerp(az0, az1, j / (cols - 1))); if (Qi) v.applyQuaternion(Qi);
+    const k = (i * cols + j) * 3; P[k] = v.x * R; P[k + 1] = v.y * R; P[k + 2] = v.z * R; N[k] = -v.x; N[k + 1] = -v.y; N[k + 2] = -v.z;
+  }
+  for (let i = 0; i < rows - 1; i++) for (let j = 0; j < cols - 1; j++) { const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1; I.push(a, b, c, b, d, c); }
+  return { positions: P, normals: N, index: Uint32Array.from(I) };
+}
+/** A flat sector of water round the origin, r0 … r1, between two azimuths: where the sea's marks lie. */
+function sectorPart(r0, r1, az0, az1, nr = 8, na = 30, keep = null) {
+  const P = [], N = [], I = [];
+  for (let i = 0; i <= nr; i++) for (let j = 0; j <= na; j++) { const r = lerp(r0, r1, i / nr), a = lerp(az0, az1, j / na) * RAD; P.push(r * Math.sin(a), 0, -r * Math.cos(a)); N.push(0, 1, 0); }
+  for (let i = 0; i < nr; i++) for (let j = 0; j < na; j++) { const a = i * (na + 1) + j, b = a + 1, c = a + na + 1, d = c + 1; if (keep && !keep((P[a * 3] + P[d * 3]) / 2, (P[a * 3 + 2] + P[d * 3 + 2]) / 2)) continue; I.push(a, b, c, b, d, c); }
+  return { positions: Float32Array.from(P), normals: Float32Array.from(N), index: Uint32Array.from(I) };
+}
+const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...c), roughness: 0.9, ...o });
+const VC = (o = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...o });
+const GLOW = (c, o = {}) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...c), ...o });
+const ADD = (c, o = {}) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, ...o });
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.15, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.14)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+function halo(parent, colour) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color().setRGB(...colour), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+  s.userData.c = colour; parent.add(s); return s;
+}
+const setHalo = (s, size, k) => { s.scale.setScalar(Math.max(size, 1e-3)); s.material.color.setRGB(...s.userData.c).multiplyScalar(k); s.visible = k > 0.002; };
+const NOISE_GLSL = /* glsl */`
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n(p); p *= 2.03; a *= 0.5; } return s; }`;
+
+// ---- the sets: each built when a picture first wants it ---------------------------------------
+const BUILD = {}, SETS = {};
+const need = (name) => SETS[name] || (SETS[name] = BUILD[name]());
+
+// ================================ the coast ================================
+// The watcher stands on a height. Hills run out round a bay toward the low sun, each with a beacon on it; past
+// the last, a lighthouse on a spit. By day it is a drawing (the picture is grey: dark land on a bright sea);
+// by night the same view on a dark ground.
+const EYE = V(0, 40, 0), VIEW = dirOf(1.5, 3), SUN_DIR = dirOf(4.6, 24), SUN_R = 1.7;
+const FIRE_ON = [28, 34.5, 43, 46.5, 50], LH_ON = 53.5;
+const fireAt = (k, t) => { const u = t - FIRE_ON[k]; return u < 0 ? 0 : (smooth(0, 1.4, u) + 0.8 * Math.exp(-((u - 0.55) ** 2) / 0.08)) * (0.84 + 0.1 * Math.sin(t * 9.1 + k * 2.3) + 0.06 * Math.sin(t * 21.7 + k)); };
+/** The lighthouse's name: short, short, long, every six seconds. */
+const lhAt = (t) => { if (t < LH_ON) return 0; const p = (t - LH_ON) % 6; return Math.max(pulse(0.15, 0.6, p), pulse(1.3, 1.75, p), pulse(3.0, 4.3, p)); };
+BUILD.coast = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const U = { uT: { value: 0 }, uNight: { value: 0 }, uSunDir: { value: SUN_DIR.clone() },
+    uLP: { value: Array.from({ length: 6 }, () => V(0, 0, 0)) }, uLC: { value: Array.from({ length: 6 }, () => new THREE.Color(0, 0, 0)) } };
+  const SKY_GLSL = /* glsl */`
+    uniform float uT, uNight; uniform vec3 uSunDir;
+    vec3 skyCol(vec3 d) {
+      float y = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+      float g = mix(0.36, 0.085, pow(smoothstep(0.0, 0.7, y), 0.55));
+      g += 0.12 * pow(s, 12.0) + 0.05 * pow(s, 2.5);
+      vec2 p = d.xz / (y + 0.16);
+      float cl = smoothstep(0.42, 0.7, fbm(p * vec2(0.9, 2.6) + vec2(uT * 0.004, 3.0)));
+      g *= 1.0 - 0.45 * cl * smoothstep(0.02, 0.12, d.y);
+      vec3 day = vec3(g) * vec3(1.0, 0.98, 0.94);
+      vec3 night = mix(vec3(0.022, 0.03, 0.058), vec3(0.004, 0.006, 0.016), pow(smoothstep(0.0, 0.6, y), 0.5)) * (1.0 + 0.7 * cl);
+      return mix(day, night, uNight);
+    }`;
+  const SKY_R = 1100;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(SKY_R, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: U, fog: false,
+    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: NOISE_GLSL + SKY_GLSL + /* glsl */`varying vec3 vDir;
+      void main() { gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  sky.position.copy(EYE); sky.frustumCulled = false; g.add(sky);
+  // the sun: a disc of nothing in front of the sky. It carries no marks, and hides the sky's behind it: the paper is left.
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(Math.tan(SUN_R * RAD) * 900, 64), GLOW(PAPER));
+  sunDisc.position.copy(EYE).addScaledVector(SUN_DIR, 900); sunDisc.lookAt(EYE); g.add(sunDisc);
+  // the sea
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(3400, 3400).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: U, fog: false,
+    vertexShader: `varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: NOISE_GLSL + SKY_GLSL + /* glsl */`
+      uniform vec3 uLP[6]; uniform vec3 uLC[6];
+      varying vec3 vW;
+      // a light's road on the water: under it, toward the eye
+      float road(vec3 Vd, vec3 Ld, float sig) {
+        vec2 a = normalize(-Vd.xz + 1e-6), b = normalize(Ld.xz + 1e-6);
+        float az = max(0.0, 1.0 - dot(a, b)), de = Vd.y - Ld.y;
+        return exp(-az / (sig * sig)) * exp(-de * de / 0.03);
+      }
+      void main() {
+        vec3 Vd = normalize(cameraPosition - vW);
+        vec2 dv = vW.xz - cameraPosition.xz; float r = length(dv), ang = atan(dv.x, -dv.y);
+        vec2 qq = vec2(ang * 46.0, log(r) * 30.0);
+        float w1 = n(qq + vec2(uT * 0.25, -uT * 0.6)), w2 = n(qq * 2.3 + vec2(-uT * 0.3, uT * 0.5) + 7.0);
+        float dash = smoothstep(0.42, 0.72, 0.6 * w1 + 0.4 * w2);
+        vec3 sk = skyCol(normalize(vec3(-Vd.x, abs(Vd.y) + 0.15 * (w1 - 0.5) + 0.02, -Vd.z)));
+        float fres = 0.1 + 0.9 * pow(1.0 - clamp(Vd.y, 0.0, 1.0), 4.0);
+        vec3 deep = mix(vec3(0.07), vec3(0.004, 0.007, 0.012), uNight);
+        vec3 c = mix(deep, sk, fres) * (0.84 + 0.32 * w2);
+        c += (1.0 - uNight) * vec3(2.5, 2.36, 2.08) * road(Vd, uSunDir, 0.085) * (0.3 + 0.7 * dash);
+        for (int i = 0; i < 6; i++) c += uLC[i] * road(Vd, normalize(uLP[i] - vW), 0.03) * (0.25 + 0.75 * dash);
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  sea.frustumCulled = false; g.add(sea);
+  // the light
+  const sunL = new THREE.DirectionalLight(0xffffff, 2); sunL.position.copy(SUN_DIR).multiplyScalar(500); g.add(sunL, sunL.target);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x333333, 0.8); g.add(hemi);
+  // the hills: az°, distance, half-widths, height, how big their marks are, how big their beacon
+  const HILLS = [[-21, 128, 62, 48, 34, 1.1, 1.0], [-10, 236, 56, 44, 30, 2.0, 1.5], [-2, 356, 70, 50, 34, 3.0, 2.0], [5.5, 512, 90, 56, 32, 4.2, 2.7], [11.5, 700, 110, 60, 28, 4.6, 3.4], [17.5, 880, 100, 40, 7, 4.0, 0]];
+  const hillMat = VC({ roughness: 1 }), stoneMat = M([0.3, 0.29, 0.27], { roughness: 1 }), ironMat = M([0.03, 0.03, 0.03]);
+  const flameGeo = lathe([[0, 0], [0.5, 0.25], [0.64, 0.6], [0.46, 1.1], [0.22, 1.6], [0.01, 2.1]], 12);
+  const flameOut = GLOW([7, 2.4, 0.4]), flameIn = GLOW([10, 6.5, 2.2]);
+  const fires = [], lands = [];
+  let tower = null, lamp = null, lampHalo = null, lampAt = V(0, 0, 0);
+  HILLS.forEach(([az, dist, rx, rz, hh, sc, bk], k) => {
+    const cx = dist * Math.sin(az * RAD), cz = -dist * Math.cos(az * RAD), n = 84, E = 1.55, seed = 3 + k * 7;
+    const hy = (x, z) => { const r2 = (x / rx) ** 2 + (z / rz) ** 2; return hh * (Math.exp(-1.6 * r2) - 0.13) * (0.8 + 0.45 * fbm(x / rx * 2.2 + seed, z / rz * 2.2, seed)) + 0.8 * (fbm(x * 0.05, z * 0.05, seed + 5) - 0.5) * Math.exp(-r2); };
+    const xy = (i, j) => [lerp(-E * rx, E * rx, j / (n - 1)), lerp(-E * rz, E * rz, i / (n - 1))];
+    const geo = surface(n, n, (i, j) => { const [x, z] = xy(i, j); return [x, hy(x, z), z]; }, (i, j) => { const [x, z] = xy(i, j), v = 0.85 + 0.3 * fbm(x * 0.05, z * 0.05, seed + 9); return [v, v, v]; });
+    const mesh = new THREE.Mesh(geo, hillMat); mesh.position.set(cx, 0, cz); g.add(mesh);
+    const P = geo.getAttribute('position'), I = geo.index.array, land = [];
+    for (let t = 0; t < I.length; t += 3) if (Math.max(P.getY(I[t]), P.getY(I[t + 1]), P.getY(I[t + 2])) > -0.4) land.push(I[t], I[t + 1], I[t + 2]);
+    const part = { ...partOf(geo), index: Uint32Array.from(land) };
+    brush.add(mesh, part, { brush: TURF, scale: sc, flow: 'fall', turn: 0.5, last: 2, cover: 1.5 });
+    brush.add(mesh, part, { brush: TURF, scale: sc * 1.7, first: 3 });
+    const top = hy(0, 0);
+    lands.push((x, z) => Math.abs(x - cx) < E * rx && Math.abs(z - cz) < E * rz && hy(x - cx, z - cz) > -1.2);
+    if (bk) {                                                     // a cairn, an iron basket, a fire
+      // (sized in the geometry, not by scaling the group: marks are placed by the geometry's own area)
+      const b = new THREE.Group(); b.position.set(0, top - 0.3 * bk, 0); mesh.add(b);
+      const cairn = new THREE.Mesh(new THREE.CylinderGeometry(1.5 * bk, 2.3 * bk, 3.4 * bk, 9), stoneMat); cairn.position.y = 1.7 * bk; b.add(cairn); paint(cairn, { brush: STONE, scale: 0.45 * bk, last: 3 });
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * bk, 1.1 * bk, 1.0 * bk, 8), ironMat); basket.position.y = 3.9 * bk; b.add(basket); paint(basket, { brush: METAL, scale: 0.45 * bk, last: 2 });
+      const fg = flameGeo.clone().scale(bk, bk, bk), fp = partOf(fg), fl = [];
+      for (let i = 0; i < 5; i++) {
+        const m = new THREE.Mesh(fg, i < 3 ? flameOut : flameIn); m.position.set((i < 3 ? 0.75 * Math.cos(i * 2.1) : 0.2 * (i - 3.5)) * bk, 4.2 * bk, (i < 3 ? 0.75 * Math.sin(i * 2.1) : 0) * bk);
+        b.add(m); brush.add(m, fp, { brush: DAB, scale: 0.42 * bk, key: 'flame' + bk }); fl.push(m);
+      }
+      const light = new THREE.PointLight(0xff8a3a, 0, 300, 2); light.position.set(0, 6.5 * bk, 0); b.add(light);
+      const hl = halo(b, [1, 0.5, 0.16]); hl.position.set(0, 5.6 * bk, 0);
+      fires.push({ fl, light, hl, bk, at: V(cx, top + 5.5 * bk, cz) });
+    } else {                                                      // the lighthouse
+      const colour = (y) => (y > 10 && y < 17 ? [0.12, 0.12, 0.12] : y > 27.4 ? [0.2, 0.2, 0.2] : [1, 1, 1]);
+      tower = new THREE.Mesh(lathe([[4.3, 0], [3.9, 5], [3.3, 16], [3.0, 26], [3.9, 26.4], [3.9, 27.3], [2.3, 27.4], [2.3, 31.6], [2.8, 32], [0.2, 35.5]], 28, colour), VC({ roughness: 0.8 }));
+      tower.position.set(26, hy(26, 0) - 0.4, 0); mesh.add(tower); paint(tower, { brush: WALL, scale: 1.5, last: 3 });
+      lamp = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 3.6, 16), GLOW([0, 0, 0])); lamp.position.y = 29.5; tower.add(lamp); paint(lamp, { brush: DAB, scale: 1.2 });
+      lampHalo = halo(tower, [1, 0.9, 0.7]); lampHalo.position.y = 29.5;
+      lampAt.set(cx + 26, hy(26, 0) + 29, cz);
+    }
+  });
+  // the sky's and the sea's marks, for the wide view and for the long lens
+  const Q = new THREE.Quaternion().setFromAxisAngle(VIEW, -47 * RAD), Qi = Q.clone().invert();   // the hatching leans: the sky's "down" is turned about the line of sight
+  const wide = new THREE.Group(), tele = new THREE.Group(); g.add(wide, tele);
+  const skyC = (grp, part, scale) => { const c = new THREE.Group(); c.position.copy(EYE); c.quaternion.copy(Q); grp.add(c); brush.add(c, part, { scale, last: 2, brush: SKY, flow: 'fall', turn: 0.22, stretch: 2.3, refine: 0.7, cover: 1.0 }); };
+  skyC(wide, domePart(-46, 62, -3, 54, 1.5, SKY_R - 4, Qi), 6.5);
+  skyC(tele, domePart(5, 26, -4, 6, 0.6, SKY_R - 4, Qi), 2.6);
+  const seaC = (grp, part, s, s2) => {
+    const c = new THREE.Group(); c.position.set(0, 0.05, 0); grp.add(c);
+    const o = { brush: WATER, stretch: 1.5, field: () => [1, 0, 0], flow: 'fall', turn: 0.2, refine: 0.8 };
+    brush.add(c, part, { ...o, scale: s, last: 2 }); if (s2) brush.add(c, part, { ...o, scale: s2, first: 3 });
+  };
+  const wet = (x, z) => !lands.some((f) => f(x, z));
+  [[96, 220, 2.4, 5.5, 22], [220, 480, 5, 11, 26], [480, 1160, 11, 0, 34]].forEach(([r0, r1, s, s2, nr]) => seaC(wide, sectorPart(r0, r1, -46, 62, nr, 96, wet), s, s2));
+  seaC(tele, sectorPart(420, 1160, 6, 25, 40, 40, wet), 3.0, 6.5);
+
+  const view = (az, el) => EYE.clone().addScaledVector(dirOf(el, az), 500);
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion().setFromUnitVectors(VIEW, SUN_DIR), dv = V(0, 0, 0);
+  function update(t, s, u) {
+    const draw = !!SHOTS[s].draw;
+    U.uT.value = t; U.uNight.value = draw ? 0 : 1;
+    sunDisc.visible = draw; sunL.intensity = draw ? 0.9 : 0;
+    hemi.intensity = draw ? 0.75 : 0.3; hemi.color.setRGB(...(draw ? [1, 1, 1] : [0.1, 0.14, 0.3])); hemi.groundColor.setRGB(...(draw ? [0.2, 0.2, 0.2] : [0.01, 0.01, 0.02]));
+    hillMat.color.setRGB(...(draw ? [0.09, 0.09, 0.088] : [0.22, 0.24, 0.2]));
+    fires.forEach((f, k) => {
+      const on = draw ? 0 : fireAt(k, t);
+      f.fl.forEach((m, i) => { const w = 0.75 + 0.25 * Math.sin(t * (7 + i * 1.7) + i * 2 + k), hgt = (i < 3 ? 1.5 : 1.0) * (0.8 + 0.35 * Math.sin(t * (9.3 + i * 2.1) + i + k * 3)); m.visible = on > 0.02; m.scale.set(w * Math.min(1, on) * (i < 3 ? 1.5 : 0.9), hgt * on * 1.6, w * Math.min(1, on) * (i < 3 ? 1.5 : 0.9)); m.rotation.y = t * 1.3 + i; });
+      f.light.intensity = 420 * f.bk * f.bk * on; setHalo(f.hl, 17 * f.bk, 0.5 * Math.min(1.3, on));
+      U.uLP.value[k].copy(f.at); U.uLC.value[k].setRGB(3.2, 1.25, 0.3).multiplyScalar(on);
+    });
+    const lh = draw ? 0 : lhAt(t);
+    lamp.material.color.setRGB(11 * lh + (draw ? 0.5 : 0.01), 9.6 * lh + (draw ? 0.5 : 0.01), 7 * lh + (draw ? 0.5 : 0.012)); setHalo(lampHalo, s === 3 ? 30 : 90, lh * (s === 3 ? 0.7 : 0.8));
+    U.uLP.value[5].copy(lampAt); U.uLC.value[5].setRGB(3.4, 3.0, 2.2).multiplyScalar(lh);
+    wide.visible = s !== 3; tele.visible = s === 3;
+    const ground = draw ? null : [0.012, 0.015, 0.026];
+    if (s === 2) { const e = smooth(0.12, 0.86, u); return { p: EYE, q: view(lerp(3, 10.5, e), lerp(1.5, -0.9, e)), fov: lerp(36.4, 15, e), focus: lerp(190, 420, e), ground }; }
+    if (s === 3) return { p: EYE, q: view(lerp(14.9, 15.3, u), -1.35), fov: lerp(7.4, 6.8, u), focus: 600, ground };
+    if (s === 8) {                                               // into the sun
+      const e = smooth(0.3, 0.93, u); qa.identity().slerp(qb, smooth(0.25, 0.72, u)); dv.copy(VIEW).applyQuaternion(qa);
+      return { p: EYE, q: EYE.clone().addScaledVector(dv, 500), fov: 37 * Math.pow(1.1 / 37, e), focus: lerp(190, 500, e), ground };
+    }
+    return { p: EYE, q: view(3, 1.5), fov: s === 0 ? lerp(38.5, 37, u) : lerp(37, 36.4, u), focus: 190, ground };
+  }
+  return { g, update };
+};
+
+// ================================ the mask ================================
+// Light through a stencil, drawn down through a lens to a quarter of the size, onto a wafer that steps along
+// under it: one flash, one die. What was open in the mask is lit on the wafer; the circuit is its shadow.
+const EXPOSE = [78, 81, 84, 87, 90], PITCH = 8.6;
+const MASK = (() => {
+  const n = 22, open = Array.from({ length: n }, () => new Array(n).fill(false)), r = mulberry32(4041);
+  for (let k = 0; k < 10; k++) {
+    let i = 1 + Math.floor(r() * (n - 2)), j = 1 + Math.floor(r() * (n - 2)), dir = Math.floor(r() * 4);
+    for (let seg = 0, ns = 2 + Math.floor(r() * 3); seg < ns; seg++) {
+      for (let c = 0, len = 3 + Math.floor(r() * 6); c < len; c++) { if (i < 1 || j < 1 || i > n - 2 || j > n - 2) break; open[i][j] = true; i += [1, 0, -1, 0][dir]; j += [0, 1, 0, -1][dir]; }
+      dir = (dir + (r() < 0.5 ? 1 : 3)) % 4;
+    }
+  }
+  const cells = []; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cells.push([(i - (n - 1) / 2) * 1.5, (j - (n - 1) / 2) * 1.5, open[i][j]]);
+  return { n, cells, c: 1.5, half: n * 0.75 };
+})();
+BUILD.mask = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const dark = M([0.05, 0.05, 0.065], { roughness: 0.55, metalness: 0.4 });
+  g.add(new THREE.HemisphereLight(0x2a2a55, 0x000000, 1.0));
+  const rim = new THREE.DirectionalLight(0x6a5a4a, 0.7); rim.position.set(-60, 40, 60); g.add(rim, rim.target);
+  // the room: a drum of dark wall round it and a floor, to carry the glow
+  const wallGeo = new THREE.CylinderGeometry(125, 125, 170, 48, 6, true); { const N = wallGeo.getAttribute('normal'); for (let i = 0; i < N.count; i++) N.setXYZ(i, -N.getX(i), 0, -N.getZ(i)); }
+  const wall = new THREE.Mesh(wallGeo, M([0.03, 0.026, 0.05], { side: THREE.BackSide })); wall.position.y = 60; g.add(wall);
+  paint(wall, { brush: WALL, scale: 4.2, last: 2 });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(125, 48).rotateX(-Math.PI / 2), M([0.035, 0.03, 0.055], { roughness: 0.7 })); floor.position.y = -2.7; g.add(floor); paint(floor, { brush: WALL, scale: 3, last: 2 });
+  // the stage, and four posts up to the lamp house
+  const frame = new THREE.Mesh(boxes([[0, -1.7, 0, 66, 2, 66, 0.9, 0.9, 1], ...[[-21, -21], [21, -21], [-21, 21], [21, 21]].map(([x, z]) => [x, 27, z, 1.3, 56, 1.3, 1, 1, 1]),
+    [0, 55.4, 0, 46, 1.6, 46, 1, 1, 1], [-18.2, 40.3, 0, 2.6, 1.4, 39, 1, 1, 1], [18.2, 40.3, 0, 2.6, 1.4, 39, 1, 1, 1], [0, 40.3, -18.2, 39, 1.4, 2.6, 1, 1, 1], [0, 40.3, 18.2, 39, 1.4, 2.6, 1, 1, 1]]), VC({ roughness: 0.5, metalness: 0.4, color: new THREE.Color(0.06, 0.06, 0.08) }));
+  g.add(frame); paint(frame, { brush: METAL, scale: 1.4, last: 2 });
+  // the lamp
+  const house = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8, 4, 24), dark); house.position.y = 52.6; g.add(house); paint(house, { brush: METAL, scale: 1, last: 3 });
+  const src = new THREE.Mesh(new THREE.CircleGeometry(5.2, 32).rotateX(Math.PI / 2), GLOW([0, 0, 0])); src.position.y = 50.5; g.add(src); paint(src, { brush: DAB, scale: 0.8, last: 3 });
+  const srcHalo = halo(g, [0.6, 0.45, 1]); srcHalo.position.set(0, 50, 0);
+  const srcLight = new THREE.PointLight(0x9a7bff, 0, 0, 2); srcLight.position.set(0, 48, 0); g.add(srcLight);
+  // the mask: what is shut, and what is open
+  const shut = MASK.cells.filter((c) => !c[2]), open = MASK.cells.filter((c) => c[2]);
+  const plate = new THREE.Mesh(boxes(shut.map(([x, z]) => [x, 40, z, 1.5, 0.5, 1.5, 1, 1, 1])), VC({ roughness: 0.4, metalness: 0.5, color: new THREE.Color(0.07, 0.07, 0.09) }));
+  g.add(plate); paint(plate, { brush: METAL, scale: 0.7, last: 2 });
+  const holes = new THREE.Mesh(boxes(open.map(([x, z]) => [x, 40, z, 1.42, 0.2, 1.42])), GLOW([0, 0, 0])); g.add(holes); paint(holes, { brush: DAB, scale: 0.5, last: 3 });
+  // the light on its way down: the cone to the mask, and a thread from each opening through the lens to its place on the die
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(5.2 * Math.SQRT2, MASK.half * Math.SQRT2, 10, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); cone.position.y = 45.4; g.add(cone);
+  const env1 = new THREE.Mesh(new THREE.CylinderGeometry(MASK.half * Math.SQRT2, 6.6 * Math.SQRT2, 32, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); env1.position.y = 24; g.add(env1);
+  const env2 = new THREE.Mesh(new THREE.CylinderGeometry(6.6 * Math.SQRT2, MASK.half / 4 * Math.SQRT2, 7.7, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); env2.position.y = 4.15; g.add(env2);
+  const rp = [], rn = [];
+  const quad = (a, b, e, wa, wb) => { const A0 = a.clone().addScaledVector(e, wa), A1 = a.clone().addScaledVector(e, -wa), B0 = b.clone().addScaledVector(e, wb), B1 = b.clone().addScaledVector(e, -wb), nn = b.clone().sub(a).cross(e).normalize();
+    for (const p of [A0, A1, B0, A1, B1, B0]) { rp.push(p.x, p.y, p.z); rn.push(nn.x, nn.y, nn.z); } };
+  for (const [x, z] of open) { const a = V(x, 39.8, z), b = V(-x / 4, 0.4, -z / 4), d = b.clone().sub(a).normalize(), e1 = V(1, 0, 0).cross(d).normalize(), e2 = d.clone().cross(e1).normalize(); quad(a, b, e1, 0.16, 0.05); quad(a, b, e2, 0.16, 0.05); }
+  const threadGeo = new THREE.BufferGeometry(); threadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3)); threadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(rn, 3));
+  const threads = new THREE.Mesh(threadGeo, ADD([0, 0, 0])); g.add(threads); brush.add(threads, partOf(twoSided(threadGeo)), { brush: DAB, scale: 0.55, flow: 'fall', turn: 0.1, last: 2 });
+  // the lens
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.6, 0.9), roughness: 0.08, transparent: true, opacity: 0.22, depthWrite: false })); lens.scale.set(7.2, 1.7, 7.2); lens.position.y = 8; g.add(lens);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(7.9, 0.75, 10, 40).rotateX(Math.PI / 2), dark); ring.position.y = 8; g.add(ring); paint(ring, { brush: METAL, scale: 0.6, last: 3 });
+  const arms = new THREE.Mesh(boxes([[-14.6, 8, 0, 13, 0.9, 1.0], [14.6, 8, 0, 13, 0.9, 1.0], [0, 8, -14.6, 1.0, 0.9, 13], [0, 8, 14.6, 1.0, 0.9, 13], [-21, 8, 0, 1.0, 0.9, 43], [21, 8, 0, 1.0, 0.9, 43], [0, 8, -21, 43, 0.9, 1.0], [0, 8, 21, 43, 0.9, 1.0]]), dark); g.add(arms); paint(arms, { brush: METAL, scale: 0.8, last: 2 });
+  // the wafer: it steps along; each die keeps what the light left on it
+  const waf = new THREE.Group(); g.add(waf);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 0.6, 72), M([0.075, 0.08, 0.12], { roughness: 0.38, metalness: 0.55 })); disc.position.y = -0.3; waf.add(disc); paint(disc, { brush: METAL, scale: 1.5, last: 2 });
+  const lines = []; for (let k = -3; k <= 2; k++) { const c = (k + 0.5) * PITCH, len = 2 * Math.sqrt(27 * 27 - c * c) - 1; lines.push([c, 0.03, 0, 0.14, 0.05, len, 1, 1, 1], [0, 0.03, c, len, 0.05, 0.14, 1, 1, 1]); }
+  const scribe = new THREE.Mesh(boxes(lines), M([0.2, 0.2, 0.28], { roughness: 0.5 })); waf.add(scribe); paint(scribe, { brush: METAL, scale: 0.5, last: 2 });
+  const dieGeo = boxes(open.map(([x, z]) => [-x / 4, 0.08, -z / 4, 0.36, 0.08, 0.36])), diePart = partOf(dieGeo);
+  const dies = EXPOSE.map((te, k) => { const m = new THREE.Mesh(dieGeo, GLOW([0, 0, 0])); m.position.x = (k - 2) * PITCH; waf.add(m); brush.add(m, diePart, { brush: DAB, scale: 0.3, key: 'die', last: 3 }); return m; });
+  const dieLight = new THREE.PointLight(0xb9a0ff, 0, 0, 2); dieLight.position.set(0, 2.5, 0); g.add(dieLight);
+  const dieHalo = halo(g, [0.7, 0.55, 1]); dieHalo.position.set(0, 1, 0);
+
+  function update(t, s, u) {
+    let on = 0, pos = 0;
+    EXPOSE.forEach((te, k) => { on = Math.max(on, pulse(te, te + 1.7, t, 0.1)); if (k < EXPOSE.length - 1) pos += smooth(te + 1.9, te + 2.9, t); });
+    on *= 0.92 + 0.08 * Math.sin(t * 31);
+    waf.position.x = (2 - pos) * PITCH;
+    src.material.color.setRGB(0.25 + 9 * on, 0.18 + 7 * on, 0.5 + 14 * on); setHalo(srcHalo, 26, 0.1 + 0.9 * on);
+    srcLight.intensity = 1100 + 5200 * on; dieLight.intensity = 900 * on; setHalo(dieHalo, 20, 0.7 * on);
+    holes.material.color.setRGB(0.05 + 2.6 * on, 0.03 + 1.8 * on, 0.1 + 5 * on);
+    cone.material.color.setRGB(0.1 * on, 0.055 * on, 0.24 * on); env1.material.color.setRGB(0.028 * on, 0.016 * on, 0.075 * on); env2.material.color.setRGB(0.07 * on, 0.04 * on, 0.17 * on);
+    threads.material.color.setRGB(1.5 * on, 0.95 * on, 3.2 * on); threads.visible = on > 0.01;
+    dies.forEach((m, k) => {
+      const te = EXPOSE[k], now = pulse(te, te + 1.7, t, 0.1), kept = smooth(te + 0.3, te + 1.7, t);
+      m.visible = t > te - 0.1; m.material.color.setRGB(5 * now + 2.2 * kept, 4 * now + 1.45 * kept, 8 * now + 0.45 * kept);
+    });
+    const e = smooth(0, 1, u);
+    const d2 = smooth(0.42, 0.95, u);                              // the whole machine, then down to the wafer
+    return { p: V(lerp(17, 10, d2), lerp(33, 13, d2) - 2 * e, lerp(96, 44, d2)), q: V(lerp(0, -5, d2), lerp(24, 3.5, d2), 0), fov: 40, focus: lerp(60, 30, d2), ground: [0.014, 0.009, 0.03] };
+  }
+  return { g, update };
+};
+
+// ================================ the chip ================================
+// Low over what was drawn: blocks and streets, and lights on them that are on, or off.
+BUILD.chip = () => {
+  const g = new THREE.Group(); scene.add(g);
+  g.add(new THREE.HemisphereLight(0x3a4a7a, 0x05050a, 0.55));
+  const top = new THREE.DirectionalLight(0x8877cc, 0.5); top.position.set(20, 80, 30); g.add(top, top.target);
+  const N = 44, P4 = 4, near = [], far = [], lamps = [], r = mulberry32(977);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const x = (i - (N - 1) / 2) * P4, z = (j - (N - 1) / 2) * P4, a = r(), tall = r() < 0.06, hh = tall ? 6 + 3.5 * r() : 0.7 + 3.2 * a * a, sx = 2.4 + 0.9 * r(), sz = 2.4 + 0.9 * r(), v = 0.7 + 0.6 * r(), cu = r() < 0.15;
+    const item = [x, hh / 2, z, sx, hh, sz, ...(cu ? [0.2 * v, 0.11 * v, 0.06 * v] : [0.085 * v, 0.095 * v, 0.14 * v])];
+    const d = Math.hypot(x - 2, z + 4);
+    (d < 60 ? near : far).push(item);
+    if (r() < 0.3 && d < 84) lamps.push({ x, y: hh + 0.07, z, sx: sx * 0.72, sz: sz * 0.72, warm: r() < 0.72, per: 1.2 + 2.4 * r(), ph: r() * 9, id: lamps.length });
+  }
+  const blockMat = VC({ roughness: 0.6, metalness: 0.2 });
+  const nearM = new THREE.Mesh(boxes(near), blockMat), farM = new THREE.Mesh(boxes(far), blockMat); g.add(nearM, farM);
+  paint(nearM, { brush: METAL, scale: 1.25, last: 2 }); paint(nearM, { brush: METAL, scale: 2.5, first: 3 });
+  paint(farM, { brush: METAL, scale: 2.6, last: 2 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(420, 420).rotateX(-Math.PI / 2), M([0.022, 0.024, 0.04], { roughness: 0.7 })); g.add(floor); paint(floor, { brush: WALL, scale: 2.6, last: 2 });
+  const capGeo = new THREE.BoxGeometry(2.1, 0.14, 2.1), capPart = partOf(capGeo), warmMat = GLOW([7, 3.3, 0.7]), coolMat = GLOW([3.6, 3.4, 5.6]);
+  for (const L of lamps) {
+    L.m = new THREE.Mesh(capGeo, L.warm ? warmMat : coolMat); L.m.position.set(L.x, L.y, L.z); L.m.scale.set(L.sx / 2.1, 1, L.sz / 2.1); g.add(L.m);
+    brush.add(L.m, capPart, { brush: DAB, scale: 0.9, key: 'cap', last: 3 });
+    L.h = halo(g, L.warm ? [1, 0.5, 0.14] : [0.55, 0.55, 1]); L.h.position.set(L.x, L.y + 0.4, L.z);
+  }
+  // a few lamps that really light their street, where the eye is
+  const glows = [[-10, 6, 14, 0xff9a4a], [8, 5, -6, 0xff9a4a], [-22, 6, -10, 0x8a8aff], [16, 6, 20, 0xff9a4a], [-2, 7, -30, 0x8a8aff]].map(([x, y, z, c], k) => { const p = new THREE.PointLight(c, 0, 60, 2); p.position.set(x, y, z); g.add(p); return p; });
+  // signals: bright dabs running along the streets
+  const sigGeo = new THREE.SphereGeometry(0.5, 10, 8), sigPart = partOf(sigGeo), sigMat = GLOW([5, 4.5, 8]);
+  const sigs = Array.from({ length: 16 }, (_, k) => { const m = new THREE.Mesh(sigGeo, sigMat); g.add(m); brush.add(m, sigPart, { brush: DAB, scale: 0.6, key: 'sig', last: 3 }); const hl = halo(g, [0.6, 0.55, 1]);
+    return { m, hl, along: k % 2, line: (Math.floor(r() * 26) - 13) * P4, sp: (12 + 16 * r()) * (r() < 0.5 ? -1 : 1), ph: r() * 200 }; });
+  const fog = new THREE.Fog(new THREE.Color(0.012, 0.012, 0.022), 70, 230);
+  function update(t, s, u) {
+    for (const L of lamps) { const on = h2(L.id, Math.floor((t + L.ph) / L.per), 5) > 0.46; L.m.visible = on; setHalo(L.h, 3.8, on ? 0.6 : 0); }
+    glows.forEach((p, k) => { p.intensity = 260 * (0.6 + 0.4 * (h2(k, Math.floor(t / 1.7 + k * 0.37), 9) > 0.4 ? 1 : 0.25)); });
+    for (const S of sigs) { const w = ((S.ph + t * S.sp) % 150 + 150) % 150 - 75; S.m.position.set(S.along ? w : S.line, 0.6, S.along ? S.line : w); S.hl.position.copy(S.m.position); setHalo(S.hl, 4.5, 0.8); }
+    return { p: V(lerp(-62, -47, u), lerp(17, 13.5, u), lerp(74, 59, u)), q: V(4, 0, -6), fov: 38, focus: 36, ground: [0.012, 0.012, 0.022], fog };
+  }
+  return { g, update };
+};
+
+// ================================ the candle ================================
+// A table by one candle: a book, a jug, lemons, an apple, a cloth. On a brown ground; the darks thin, the lights last.
+BUILD.candle = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const sh = (m, cast = true) => { m.castShadow = cast; m.receiveShadow = true; return m; };
+  g.add(new THREE.HemisphereLight(0x2a2018, 0x0a0705, 0.6));
+  const FLAME = V(2, 32.2, 9);
+  const light = new THREE.PointLight(0xffb267, 5200, 0, 2); light.position.copy(FLAME); light.castShadow = true;
+  light.shadow.mapSize.set(1024, 1024); light.shadow.bias = -0.003; light.shadow.normalBias = 0.5; light.shadow.camera.near = 1; light.shadow.camera.far = 400; g.add(light);
+  const wall = sh(new THREE.Mesh(new THREE.PlaneGeometry(520, 280), M([0.1, 0.075, 0.055])), false); wall.position.set(0, 70, -50); g.add(wall); paint(wall, { brush: WALL, scale: 4.5, last: 2 });
+  const tableGeo = new THREE.BoxGeometry(196, 6, 86), table = sh(new THREE.Mesh(tableGeo, M([0.2, 0.105, 0.05], { roughness: 0.7 }))); table.position.y = -3; g.add(table);
+  { const tp = { positions: Float32Array.from([-98, 3, -43, 98, 3, -43, -98, 3, 43, 98, 3, 43, -98, -3, 43, 98, -3, 43]), normals: Float32Array.from([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1]), index: Uint32Array.from([0, 2, 1, 1, 2, 3]) };
+    const fr = { positions: Float32Array.from([-98, 3, 43, 98, 3, 43, -98, -3, 43, 98, -3, 43]), normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), index: Uint32Array.from([0, 2, 1, 1, 2, 3]) };
+    for (const part of [tp, fr]) { brush.add(table, part, { brush: PLANK, scale: 2.0, field: () => [1, 0, 0], flow: 'fall', turn: 0.15, last: 2 }); brush.add(table, part, { brush: PLANK, scale: 2.6, field: () => [1, 0, 0], flow: 'fall', turn: 0.2, first: 3 }); } }
+  // the candle
+  const stick = sh(new THREE.Mesh(lathe([[0.1, 0], [7.0, 0], [7.2, 0.8], [5.0, 1.6], [2.0, 2.6], [1.3, 5], [2.5, 7], [2.5, 8], [1.3, 9.6], [1.25, 13], [4.6, 13.8], [4.8, 14.6], [2.0, 14.7], [1.9, 16.4], [0.1, 16.4]], 28), M([0.75, 0.5, 0.16], { roughness: 0.32, metalness: 0.35 })));
+  stick.position.set(2, 0, 9); g.add(stick); paint(stick, { brush: METAL, scale: 0.9 });
+  const wax = new THREE.Mesh(lathe([[0.1, 15.6], [1.38, 15.6], [1.38, 28.8], [1.0, 29.2], [0.1, 29.0]], 18), M([0.86, 0.8, 0.64], { roughness: 0.5, emissive: new THREE.Color(0.3, 0.14, 0.04) })); wax.receiveShadow = true;
+  wax.position.copy(stick.position); g.add(wax); paint(wax, { brush: CLOTH, scale: 0.8 });
+  const flame = new THREE.Mesh(lathe([[0.01, 0], [0.55, 0.5], [0.82, 1.3], [0.64, 2.5], [0.3, 3.7], [0.01, 5.0]], 14), GLOW([11, 7, 2.3])); flame.position.set(FLAME.x, 29.5, FLAME.z); g.add(flame); paint(flame, { brush: DAB, scale: 0.55, last: 4 });
+  const hl = halo(g, [1, 0.6, 0.22]); hl.position.copy(FLAME);
+  // the book, open
+  const book = new THREE.Group(); book.position.set(-31, 0, 13); book.rotation.y = 0.32; g.add(book);
+  const cover = sh(new THREE.Mesh(new THREE.BoxGeometry(31.4, 0.9, 22), M([0.24, 0.045, 0.035], { roughness: 0.6 }))); cover.position.y = 0.45; book.add(cover); paint(cover, { brush: PLANK, scale: 0.9, last: 3 });
+  for (const sg of [-1, 1]) {
+    const R = 46, C = 28, uv = (i, j) => [j / (C - 1), i / (R - 1)];
+    const page = sh(new THREE.Mesh(faceUp(surface(R, C, (i, j) => { const [a, b] = uv(i, j); return [sg * a * 15.2, 0.95 + 2.2 * Math.sin(Math.PI * Math.pow(a, 0.72)) * (1 - 0.3 * a), (b - 0.5) * 21]; },
+      (i, j) => { const [a, b] = uv(i, j), ink = (i % 4 === 2 && a > 0.14 && a < 0.9 && b > 0.1 && b < 0.9 && h2(i, sg, 3) > 0.12 * a) ? 0.5 : 1, gut = 1 - 0.3 * Math.pow(1 - a, 5); return [0.84 * ink * gut, 0.77 * ink * gut, 0.6 * ink * gut]; })), VC({ roughness: 0.85 })));
+    book.add(page); paint(page, { brush: CLOTH, scale: 0.9, flow: 'contour', turn: 0.3 });
+  }
+  // the jug
+  const jug = new THREE.Group(); jug.position.set(30, 0, -13); jug.rotation.y = 0.5; g.add(jug);
+  const body = sh(new THREE.Mesh(lathe([[0.1, 0], [4.6, 0], [5.2, 0.6], [7.6, 3.5], [9.4, 7.5], [9.6, 10.5], [8.4, 14], [6.0, 17.5], [4.6, 20], [4.5, 22], [5.4, 24.5], [5.6, 25], [5.0, 25], [4.2, 22.5], [0.1, 22.4]], 32, (y) => { const v = 0.85 + 0.3 * Math.sin(y * 1.9); return [0.17 * v, 0.2 * v, 0.12 * v]; }), VC({ roughness: 0.28 })));
+  jug.add(body); paint(body, { brush: METAL, scale: 1.0 });
+  const handle = sh(new THREE.Mesh(new THREE.TorusGeometry(4.3, 0.9, 10, 20, Math.PI).rotateZ(-Math.PI / 2), M([0.16, 0.19, 0.115], { roughness: 0.28 }))); handle.position.set(8.2, 15.5, 0); jug.add(handle); paint(handle, { brush: METAL, scale: 0.8, last: 3 });
+  // fruit
+  const fruit = (x, z, rad, sx, c, ry, rough = 0.55) => { const geo = new THREE.SphereGeometry(rad, 22, 16); const m = sh(new THREE.Mesh(geo, M(c, { roughness: rough }))); m.scale.set(sx, 1, 1); m.position.set(x, rad * 0.98, z); m.rotation.y = ry; g.add(m); paint(m, { brush: CLOTH, scale: 0.85 }); return m; };
+  fruit(14.5, -1, 3.1, 1.32, [0.85, 0.6, 0.05], 0.3); fruit(23, 4, 3.0, 1.3, [0.8, 0.62, 0.07], 1.2); fruit(-10, 1, 3.7, 1.04, [0.55, 0.05, 0.04], 0, 0.4);
+  // the cloth, over the table's edge
+  const cloth = sh(new THREE.Mesh(faceUp(surface(44, 34, (i, j) => {
+    const a = j / 33, b = i / 43, sdist = b * 52, x = 31 + 29 * a + 2.2 * Math.sin(b * 5 + 1);
+    const fold = Math.sin(a * 9.5 + b * 2.3) + 0.5 * Math.sin(a * 21 + 1.7);
+    if (sdist < 35) return [x, 0.3 + 0.75 * (fold + 1.5) * smooth(0, 0.25, b) * (0.45 + 0.55 * a), 5 + sdist];
+    const dn = sdist - 35; return [x, 0.3 - dn, 43.4 + 0.9 * fold * Math.min(1, dn / 6) + Math.min(1.2, dn * 0.5)];
+  }, () => [0.8, 0.775, 0.71])), VC({ roughness: 0.9, side: THREE.DoubleSide })));
+  g.add(cloth); paint(cloth, { brush: CLOTH, scale: 1.0, flow: 'fall', turn: 0.3 });
+
+  const gz = V(0, 0, 0);
+  function update(t, s, u) {
+    const fl = 0.93 + 0.05 * Math.sin(t * 6.3) + 0.03 * Math.sin(t * 14.9 + 1);
+    light.intensity = 5200 * fl; light.position.set(FLAME.x + 0.12 * Math.sin(t * 5.1), FLAME.y + 0.1 * Math.sin(t * 7.7), FLAME.z);
+    flame.scale.set(0.95 + 0.1 * Math.sin(t * 8.3), 0.92 + 0.14 * Math.sin(t * 6.1 + 2), 0.95 + 0.1 * Math.sin(t * 8.3)); flame.rotation.z = 0.05 * Math.sin(t * 4.3);
+    setHalo(hl, 34, 0.95 * fl);
+    const k = s === 6 ? smooth(0, 1, u) : 1 + 0.25 * u;          // a slow push in, and it keeps on a little through the channels
+    const p = V(lerp(-15, -10, k), lerp(24, 22.5, k), lerp(128, 112, k)), qv = V(7, 14.5, 0);
+    return { p, q: qv, fov: 30, focus: 100, ground: [0.055, 0.032, 0.016], gazeAt: FLAME, gaze: [0.72, 0.8], gazeDrop: 0.3 };
+  }
+  return { g, update };
+};
+
+// ---- the film: what is where at t ---------------------------------------------------------------
+/** How much of each pass is laid. A drawing has no block-in: the paper shows between the marks, and where there are none. */
+function laidAt(t, s) {
+  const u = t - SHOTS[s].t;
+  if (s === 0) return [0, 1, 2, 3, 4].map((L) => (L === 0 ? 0 : smooth(4.6 + (L - 1) * 2.1, 8.4 + (L - 1) * 2.1, t)));
+  if (s === 8) return [0, 1, 1, 1, 1];
+  if (s === 6) return [smooth(0.5, 2.6, u), smooth(1.8, 4.4, u), smooth(3.4, 6.2, u), smooth(5.0, 7.6, u), smooth(8.0, 10.2, u)];   // the lights last
+  if (s === 7) return [1, 1, 1, 1, 1];
+  return [0, 1, 2, 3, 4].map((L) => smooth(-0.25 + L * 0.3, 0.3 + L * 0.34, u));
+}
+let lastT = null;
+const tmp = new THREE.Vector3();
+function at(t, show) {
+  const dt = lastT === null || t < lastT || t - lastT > 0.5 ? 1 / 24 : t - lastT; lastT = t;
+  const s = shotAt(t), S = SHOTS[s], t0 = S.t, t1 = s + 1 < SHOTS.length ? SHOTS[s + 1].t : DUR, u = (t - t0) / (t1 - t0);
+  const st = S.draw ? DRAW : OIL;
+  if (st !== styleNow) { brush.setStyle(st); styleNow = st; }
+  const set = need(S.set);
+  for (const k in SETS) SETS[k].g.visible = SETS[k] === set;
+  const cam = set.update(t, s, u);
+  camera.fov = cam.fov; camera.updateProjectionMatrix();
+  camera.position.copy(cam.p); camera.lookAt(cam.q); camera.updateMatrixWorld();
+  scene.fog = cam.fog || null;
+  brush.uniforms.uFocus.value = cam.focus;
+  if (cam.gazeAt) { tmp.copy(cam.gazeAt).project(camera); brush.setGaze(tmp.x, tmp.y - (cam.gazeDrop || 0), ...cam.gaze); } else brush.setGaze(0, 0.05, 0.95, 0.95);
+  brush.setGround(cam.ground || null);
+  brush.setLaid(laidAt(t, s));
+  brush.tick(dt);
+  brush.render(show || showAt(t));
+}
+
+// ---- playing it, or painting one frame ------------------------------------------------
+const $ = (id) => document.getElementById(id);
+let playing = !still, clock = +(q.get('t') || 0), prev = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+  if (playing) { clock = (clock + dt) % DUR; $('scrub').value = clock; }
+  at(clock);
+  $('when').textContent = `${clock.toFixed(1).padStart(5)} s · ${SHOTS[shotAt(clock)].name}`;
+  requestAnimationFrame(frame);
+}
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'pause' : 'play'; };
+$('scrub').oninput = (e) => { clock = +e.target.value; };
+addEventListener('resize', () => { if (FIXED) return; renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+if (!still) requestAnimationFrame(frame);
+/** For the harness: the frame at t seconds. */
+window.markAt = (t, show) => { at(t, show); return { t, shot: SHOTS[shotAt(t)].name, marks: brush.stats.total, carriers: brush.stats.carriers }; };
+window.brushAt = window.markAt;
+window.mark = { brush, camera, scene, at, DUR, SHOTS, SETS };
+window.markReady = true; window.brushReady = true;
+  </script>
+</body>
+</html>
