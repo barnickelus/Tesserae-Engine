@@ -72,7 +72,7 @@ const cards = {
   k5: chan('contrast', 'how hard it pushes against its neighbours'),
   k6: chan('focus', 'found where the eye rests, lost elsewhere'),
   h7: line('All of them at once, in every mark.'),
-  i1: line('And still the mark is never the thing it stands for.', 1),
+  i1: line('And still the mark is never<br>the thing it stands for.', 1),
   i2: line('It is, and is not.', 1),
   i3: line('The program that painted this is made of marks.<br>It has the word <b>sun</b>. It has never had the sun.', 1),
   end: `<div class="c low ink"><div class="e1">every frame painted one mark at a time, by a program</div><div class="r"></div><div class="e2">from a conversation between a painter and a machine</div></div>`,
