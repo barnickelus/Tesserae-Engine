@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Why the Internet Is Still a Signal Fire</title>
+  <!--
+    brushwork-beacon.html: "Why the Internet Is Still a Signal Fire", a narrated film on sending messages by
+    light, painted live in brush marks (examples/lib/brush-kit.js, docs/brush-mark.md). Everything is a
+    function of the time, so any frame can be painted by itself (window.markAt(t)); the page plays it through
+    otherwise. The words are tools/film/beacon-script.json, and the pictures start where the words do.
+
+    Fifteen pictures on eight small sets, each set built when it is first wanted:
+      the sea floor   a cable on the sand, and light going down it in pulses that are there or not
+      the coast       by night: one beacon lit; then a dark coast, and the news coming home fire by fire;
+                      later a lighthouse flashing its name and a ship answering with a lamp; and at the end
+                      the same coast as a drawing on white paper, where the sun is the paper left alone
+      the torches     Polybius's two screens on a wall: so many torches up on the left, so many on the right
+      the towers      France, 1794: arms on a mast, read from the next hill; then the same hills in the rain,
+                      the arms hanging, poles and wire going by
+      the mirror      a heliograph on a ledge in dry country, and a far peak answering
+      the photophone  a sunbeam from a mirror across the rooftops to a window, until a cloud comes
+      the glass       a strand on a bench: the light dies in it, until the glass is made clean
+      the mask, the chip   light through a stencil onto a wafer; then the lights on the chip, on or off
+
+      &budget=1         marks × (fewer, bigger marks below 1)
+      &w=1920&h=1080    a fixed canvas (otherwise the window)
+      &still            no playback: window.markAt(t, show) paints the frame at t seconds
+      &t=20             where playback starts
+  -->
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e7e0d4; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 12px; bottom: 12px; right: 12px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 8px;
+      background: rgba(22,16,10,.6); border: 1px solid rgba(255,230,200,.12); }
+    #hud button { font: inherit; color: #eadfcf; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+    #hud input { flex: 1; accent-color: #e9c58f; }
+    #when { min-width: 16em; font-variant-numeric: tabular-nums; }
+    body.still #hud { display: none; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud"><button id="play">pause</button><span id="when">—</span><input id="scrub" type="range" min="0" max="350" step="0.05" value="0" aria-label="time"></div>
+  <script type="module">
+import * as THREE from 'three';
+import { createBrushwork, STYLES, mulberry32 } from './lib/brush-kit.js';
+
+const q = new URLSearchParams(location.search);
+const still = q.has('still');
+if (still) document.body.classList.add('still');
+const FIXED = q.get('w') ? [+q.get('w'), +(q.get('h') || 1080)] : null;
+const BUDGET = +(q.get('budget') || 1);
+const DUR = 350;
+
+// ---- small tools ---------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2, RAD = Math.PI / 180;
+const h2 = (x, y, s = 0) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+function vnoise(x, y, s = 0) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return lerp(lerp(h2(xi, yi, s), h2(xi + 1, yi, s), u), lerp(h2(xi, yi + 1, s), h2(xi + 1, yi + 1, s), u), v);
+}
+const fbm = (x, y, s = 0) => (vnoise(x, y, s) + 0.5 * vnoise(x * 2.1, y * 2.1, s + 1) + 0.25 * vnoise(x * 4.3, y * 4.3, s + 2)) / 1.75;
+const pulse = (a, b, t, r = 0.12) => smooth(a - r, a, t) * (1 - smooth(b, b + r, t));
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+/** A direction from its elevation and azimuth in degrees (azimuth 0 looks down −z, 90 down +x). */
+const dirOf = (el, az) => V(Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD));
+
+// ---- the pictures -------------------------------------------------------------
+// The times are the narration's (tools/film/beacon-script.json): each picture starts where its words do.
+const SHOTS = [
+  { t: 0, name: 'the cable', set: 'fibre', mode: 'sea', k: 0 },
+  { t: 18.5, name: 'a fire on a hill', set: 'coast', mode: 'near', fires: [24.5] },
+  { t: 33, name: 'the watchman', set: 'coast', mode: 'chain', fires: [60.3, 57.9, 55.8, 53.2, 45.9] },   // the news comes home: the farthest hill first
+  { t: 85.5, name: 'the torches', set: 'torches' },
+  { t: 125.7, name: 'the towers', set: 'hills', mode: 'day' },
+  { t: 155.8, name: 'the mirror', set: 'desert' },
+  { t: 175.8, name: 'the name', set: 'coast', mode: 'tele', lh: 176.2 },
+  { t: 192.3, name: 'the photophone', set: 'street' },
+  { t: 214.6, name: 'the wire', set: 'hills', mode: 'rain' },
+  { t: 233.9, name: 'the glass', set: 'fibre', mode: 'glass' },
+  { t: 262.2, name: 'the sea floor', set: 'fibre', mode: 'sea', k: 1 },
+  { t: 289.3, name: 'the mask', set: 'mask' },
+  { t: 302.7, name: 'the chip', set: 'chip' },
+  { t: 318.8, name: 'the drawing', set: 'coast', mode: 'paper', draw: true },
+  { t: 335, name: 'the sun', set: 'coast', mode: 'sun', draw: true },
+];
+const shotAt = (t) => { let s = 0; for (let i = 0; i < SHOTS.length; i++) if (t >= SHOTS[i].t) s = i; return s; };
+
+// ---- renderer, scene ------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(FIXED ? 1 : Math.min(1.5, devicePixelRatio));
+renderer.setSize(...(FIXED || [innerWidth, innerHeight]));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0, 0, 0);
+const aspect = FIXED ? FIXED[0] / FIXED[1] : innerWidth / innerHeight;
+const camera = new THREE.PerspectiveCamera(36, aspect, 0.5, 1600);
+
+// ---- the brushwork ----------------------------------------------------------------
+const PAPER = [2.5, 2.36, 2.08];                                 // white paper, before the tone curve
+const DRAW = { ...STYLES.sketch, name: 'draw', ground: PAPER };  // a drawing: dry marks on paper that stays the colour it is
+const OIL = STYLES.oil;
+let styleNow = OIL;
+const brush = createBrushwork(THREE, { renderer, scene, camera, style: OIL, H: 40, budget: BUDGET, focus: 150, aperture: 0, segments: +(q.get('segments') || 4), sky: 1000,
+  vision: { gaze: [0, 0.05, 0.95, 0.95], field: 0.5, far: [2.6, 5.5] } });
+const partOf = (geo) => ({ positions: geo.getAttribute('position').array, normals: geo.getAttribute('normal').array, index: geo.index ? geo.index.array : null });
+const paint = (mesh, opts = {}) => brush.add(mesh, partOf(mesh.geometry), opts);
+// each material's own brush
+const WATER = { speed: [0.8, 0.12], texture: [0.4, 0.15], impasto: [0.25, 0.12], curve: [0.1, 0.08], blend: [0.03, 0.03] };
+const SKY = { speed: [0.7, 0.15], texture: [0.6, 0.2], impasto: [0.12, 0.08], curve: [0.1, 0.08], blend: [0.03, 0.03], edge: [0.5, 0.2] };
+const STONE = { speed: [0.3, 0.15], texture: [0.85, 0.1], impasto: [0.45, 0.15], curve: [0.05, 0.05] };
+const TURF = { speed: [0.35, 0.15], texture: [0.65, 0.2], impasto: [0.4, 0.2], tone: [0, 0.1], blend: [0.03, 0.03] };
+const WALL = { speed: [0.45, 0.15], texture: [0.55, 0.15], impasto: [0.5, 0.15], curve: [0.04, 0.04] };
+const PLANK = { speed: [0.6, 0.15], texture: [0.6, 0.15], impasto: [0.4, 0.15], curve: [0.1, 0.08] };
+const CLOTH = { speed: [0.7, 0.15], texture: [0.5, 0.15], impasto: [0.5, 0.15], curve: [0.25, 0.15] };
+const METAL = { speed: [0.5, 0.2], texture: [0.3, 0.15], impasto: [0.45, 0.15], curve: [0.06, 0.05], blend: [0.04, 0.03] };
+const DAB = { speed: [0.3, 0.15], texture: [0.4, 0.2], impasto: [0.85, 0.12], curve: [0.2, 0.2], opacity: [0.97, 0.03] };
+
+// ---- geometry helpers --------------------------------------------------------------
+/** A grid of rows × cols points → an indexed surface. at(i, j) → [x, y, z]; colour(i, j) → [r, g, b] (optional). */
+function surface(rows, cols, at, colour) {
+  const P = [], C = [], I = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { P.push(...at(i, j)); if (colour) C.push(...colour(i, j)); }
+  for (let i = 0; i < rows - 1; i++) for (let j = 0; j < cols - 1; j++) { const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1; I.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  if (colour) g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setIndex(I); g.computeVertexNormals();
+  return g;
+}
+const flip = (g) => { const I = g.index.array; for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.computeVertexNormals(); return g; };
+/** Make a surface's normals face away from a point (flip the winding if they don't). */
+function outward(g, c) {
+  const P = g.getAttribute('position'), N = g.getAttribute('normal');
+  let dot = 0;
+  for (let i = 0; i < P.count; i += 3) dot += (P.getX(i) - c.x) * N.getX(i) + (P.getY(i) - c.y) * N.getY(i) + (P.getZ(i) - c.z) * N.getZ(i);
+  return dot < 0 ? flip(g) : g;
+}
+const faceUp = (g) => { const N = g.getAttribute('normal'); let s = 0; for (let i = 0; i < N.count; i++) s += N.getY(i); return s < 0 ? flip(g) : g; };
+/** A surface of revolution: profile [[r, y], …] from the foot up; colour(y) optional. */
+function lathe(profile, sides = 36, colour) {
+  return outward(surface(profile.length, sides + 1, (i, j) => { const a = (j / sides) * TAU, [r, y] = profile[i]; return [r * Math.cos(a), y, r * Math.sin(a)]; },
+    colour ? (i) => colour(profile[i][1]) : undefined), V(0, profile[Math.floor(profile.length / 2)][1], 0));
+}
+/** Many boxes as one geometry: [[x, y, z, sx, sy, sz, r, g, b], …] (centre, size, colour). */
+function boxes(items) {
+  const T = new THREE.BoxGeometry(1, 1, 1), tp = T.getAttribute('position').array, tn = T.getAttribute('normal').array, ti = T.index.array, n = items.length;
+  const P = new Float32Array(n * 72), N = new Float32Array(n * 72), C = new Float32Array(n * 72), I = new Uint32Array(n * 36);
+  items.forEach(([x, y, z, sx, sy, sz, r = 1, g = 1, b = 1], k) => {
+    for (let v = 0; v < 24; v++) {
+      const o = k * 72 + v * 3;
+      P[o] = x + tp[v * 3] * sx; P[o + 1] = y + tp[v * 3 + 1] * sy; P[o + 2] = z + tp[v * 3 + 2] * sz;
+      N[o] = tn[v * 3]; N[o + 1] = tn[v * 3 + 1]; N[o + 2] = tn[v * 3 + 2]; C[o] = r; C[o + 1] = g; C[o + 2] = b;
+    }
+    for (let v = 0; v < 36; v++) I[k * 36 + v] = k * 24 + ti[v];
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  g.setIndex(new THREE.BufferAttribute(I, 1));
+  return g;
+}
+/** Both faces of a thin thing, each with its own normal: marks only sit on a face that looks at the eye. */
+function twoSided(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo, P = g.getAttribute('position').array, N = g.getAttribute('normal').array;
+  const n = P.length, P2 = new Float32Array(n * 2), N2 = new Float32Array(n * 2);
+  P2.set(P); N2.set(N);
+  for (let t = 0; t < n; t += 9) for (let k = 0; k < 3; k++) {
+    const src = t + [0, 2, 1][k] * 3, dst = n + t + k * 3;
+    for (let c = 0; c < 3; c++) { P2[dst + c] = P[src + c]; N2[dst + c] = -N[src + c]; }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(P2, 3)); out.setAttribute('normal', new THREE.BufferAttribute(N2, 3));
+  return out;
+}
+/** A patch of a dome seen from inside (its normals look at the centre), in the frame of a carrier turned by Qi. */
+function domePart(az0, az1, el0, el1, step, R, Qi) {
+  const cols = Math.ceil((az1 - az0) / step) + 1, rows = Math.ceil((el1 - el0) / step) + 1, P = new Float32Array(rows * cols * 3), N = new Float32Array(rows * cols * 3), I = [];
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const v = dirOf(lerp(el0, el1, i / (rows - 1)), lerp(az0, az1, j / (cols - 1))); if (Qi) v.applyQuaternion(Qi);
+    const k = (i * cols + j) * 3; P[k] = v.x * R; P[k + 1] = v.y * R; P[k + 2] = v.z * R; N[k] = -v.x; N[k + 1] = -v.y; N[k + 2] = -v.z;
+  }
+  for (let i = 0; i < rows - 1; i++) for (let j = 0; j < cols - 1; j++) { const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1; I.push(a, b, c, b, d, c); }
+  return { positions: P, normals: N, index: Uint32Array.from(I) };
+}
+/** A flat sector of water round the origin, r0 … r1, between two azimuths: where the sea's marks lie. */
+function sectorPart(r0, r1, az0, az1, nr = 8, na = 30, keep = null) {
+  const P = [], N = [], I = [];
+  for (let i = 0; i <= nr; i++) for (let j = 0; j <= na; j++) { const r = lerp(r0, r1, i / nr), a = lerp(az0, az1, j / na) * RAD; P.push(r * Math.sin(a), 0, -r * Math.cos(a)); N.push(0, 1, 0); }
+  for (let i = 0; i < nr; i++) for (let j = 0; j < na; j++) { const a = i * (na + 1) + j, b = a + 1, c = a + na + 1, d = c + 1; if (keep && !keep((P[a * 3] + P[d * 3]) / 2, (P[a * 3 + 2] + P[d * 3 + 2]) / 2)) continue; I.push(a, b, c, b, d, c); }
+  return { positions: Float32Array.from(P), normals: Float32Array.from(N), index: Uint32Array.from(I) };
+}
+const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...c), roughness: 0.9, ...o });
+const VC = (o = {}) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, ...o });
+const GLOW = (c, o = {}) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...c), ...o });
+const ADD = (c, o = {}) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, ...o });
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.15, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.14)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+function halo(parent, colour) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color().setRGB(...colour), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+  s.userData.c = colour; parent.add(s); return s;
+}
+const setHalo = (s, size, k) => { s.scale.setScalar(Math.max(size, 1e-3)); s.material.color.setRGB(...s.userData.c).multiplyScalar(k); s.visible = k > 0.002; };
+const NOISE_GLSL = /* glsl */`
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n(p); p *= 2.03; a *= 0.5; } return s; }`;
+
+// ---- the sets: each built when a picture first wants it ---------------------------------------
+const BUILD = {}, SETS = {};
+const need = (name) => SETS[name] || (SETS[name] = BUILD[name]());
+// ---- things more than one set uses -------------------------------------------------------
+const tmpV = new THREE.Vector3();
+/** Long and short flashes: '.-. ..' → a function of the time (it repeats after a pause). */
+function morse(pat, unit = 0.2) {
+  const iv = []; let x = 0;
+  for (const ch of pat) { if (ch === ' ') { x += 2 * unit; continue; } const len = (ch === '-' ? 3 : 1) * unit; iv.push([x, x + len]); x += len + unit; }
+  const total = x + 7 * unit;
+  return (T) => { if (T < 0) return 0; const p = T % total; let v = 0; for (const [a, b] of iv) v = Math.max(v, pulse(a, b, p, 0.04)); return v; };
+}
+/** A sky: a shader on a dome round the eye. glsl defines vec3 skyCol(vec3 d). */
+function dome(g, eye, U, glsl) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1100, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: U, fog: false,
+    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: NOISE_GLSL + glsl + /* glsl */`varying vec3 vDir;
+      void main() { gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  m.position.copy(eye); m.frustumCulled = false; g.add(m); return m;
+}
+/** The sky's marks: a patch of the dome, its strokes leaning by `lean` degrees from upright about the line of sight. */
+function domeMarks(g, eye, viewDir, lean, az0, az1, el0, el1, scale, o = {}) {
+  const Q = new THREE.Quaternion().setFromAxisAngle(viewDir, lean * RAD), c = new THREE.Group(); c.position.copy(eye); c.quaternion.copy(Q); g.add(c);
+  brush.add(c, domePart(az0, az1, el0, el1, 1.5, 1096, Q.clone().invert()), { scale, last: 2, brush: SKY, flow: 'fall', turn: 0.25, stretch: 2.0, refine: 0.7, cover: 1.0, ...o });
+  return c;
+}
+/** A hill: a bump on the plain, with its marks. shape(v) reshapes the bump (v is about −0.13 at the foot … 0.87 at the top). */
+function mound(g, { x, z, rx, rz, h, sc, seed = 1, col, mat, br = TURF, n = 72, shape = (v) => v }) {
+  const E = 1.55;
+  const hy = (px, pz) => { const r2 = (px / rx) ** 2 + (pz / rz) ** 2; return h * shape(Math.exp(-1.6 * r2) - 0.13) * (0.8 + 0.45 * fbm(px / rx * 2.2 + seed, pz / rz * 2.2, seed)); };
+  const xy = (i, j) => [lerp(-E * rx, E * rx, j / (n - 1)), lerp(-E * rz, E * rz, i / (n - 1))];
+  const geo = surface(n, n, (i, j) => { const [px, pz] = xy(i, j); return [px, hy(px, pz), pz]; }, (i, j) => { const [px, pz] = xy(i, j); return col(px, pz, hy(px, pz)); });
+  const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, 0, z); g.add(mesh);
+  const P = geo.getAttribute('position'), I = geo.index.array, land = [];
+  for (let t = 0; t < I.length; t += 3) if (Math.max(P.getY(I[t]), P.getY(I[t + 1]), P.getY(I[t + 2])) > -0.4) land.push(I[t], I[t + 1], I[t + 2]);
+  const part = { ...partOf(geo), index: Uint32Array.from(land) };
+  brush.add(mesh, part, { brush: br, scale: sc, flow: 'fall', turn: 0.5, last: 2, cover: 1.5 });
+  brush.add(mesh, part, { brush: br, scale: sc * 1.7, first: 3 });
+  return { mesh, hy, x, z, top: hy(0, 0), covers: (px, pz) => Math.abs(px - x) < E * rx && Math.abs(pz - z) < E * rz && hy(px - x, pz - z) > -1.2 };
+}
+/** Flat country out to the horizon: a painted plane (fields of three colours, going into the haze) and its marks in bands round the eye. */
+function plain(g, U, bands, az0, az1, free, br = TURF) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(3400, 3400).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: U, fog: false,
+    vertexShader: `varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: NOISE_GLSL + /* glsl */`
+      uniform vec3 uG1, uG2, uG3, uHaze; uniform float uCell, uFar, uDim; varying vec3 vW;
+      void main() {
+        vec2 p = vW.xz / uCell + 1.5 * vec2(n(vW.xz / uCell * 0.31), n(vW.xz / uCell * 0.29 + 9.0));
+        float a = h(floor(p * vec2(1.0, 0.55))), b = fbm(vW.xz * 0.011 + 3.0);
+        vec3 c = mix(uG1, uG2, smoothstep(0.35, 0.65, a)); c = mix(c, uG3, 0.75 * smoothstep(0.5, 0.72, b)); c *= 0.82 + 0.36 * n(vW.xz * 0.13);
+        c = mix(c, uHaze, 1.0 - exp(-length(vW.xz - cameraPosition.xz) / uFar));
+        gl_FragColor = vec4(c * uDim, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  m.frustumCulled = false; g.add(m);
+  for (const [r0, r1, s, s2, nr] of bands) {
+    const c = new THREE.Group(); c.position.y = 0.05; g.add(c);
+    const part = sectorPart(r0, r1, az0, az1, nr, 96, free), o = { brush: br, stretch: 1.5, field: () => [1, 0, 0], flow: 'fall', turn: 0.25, refine: 0.8 };
+    brush.add(c, part, { ...o, scale: s, last: 2 }); if (s2) brush.add(c, part, { ...o, scale: s2, first: 3 });
+  }
+  return m;
+}
+/** A straight rod from a to b. */
+function rod(parent, a, b, r, mat, opts) {
+  const d = b.clone().sub(a), len = d.length(), m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8).translate(0, len / 2, 0), mat);
+  m.position.copy(a); m.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); parent.add(m); if (opts) paint(m, opts); return m;
+}
+/** Thin ribbons, each two crossed strips from a to b (widths wa, wb): wires, beams. */
+function ribbons(list) {
+  const rp = [], rn = [];
+  const quad = (a, b, e, wa, wb) => { const A0 = a.clone().addScaledVector(e, wa), A1 = a.clone().addScaledVector(e, -wa), B0 = b.clone().addScaledVector(e, wb), B1 = b.clone().addScaledVector(e, -wb), nn = b.clone().sub(a).cross(e).normalize();
+    for (const p of [A0, A1, B0, A1, B1, B0]) { rp.push(p.x, p.y, p.z); rn.push(nn.x, nn.y, nn.z); } };
+  for (const [a, b, wa, wb = wa] of list) { const d = b.clone().sub(a).normalize(), e1 = V(0, 1, 0).cross(d).normalize(), e2 = d.clone().cross(e1).normalize(); quad(a, b, e1, wa, wb); quad(a, b, e2, wa, wb); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(rn, 3));
+  return geo;
+}
+/** A dark room, or deep water, round a set: a drum seen from inside, its colour going from foot to head. */
+function drum(g, r, hgt, y, c0, c1, scale, br = WALL) {
+  const geo = new THREE.CylinderGeometry(r, r, hgt, 48, 8, true), N = geo.getAttribute('normal'), P = geo.getAttribute('position'), C = [];
+  for (let i = 0; i < N.count; i++) { N.setXYZ(i, -N.getX(i), 0, -N.getZ(i)); const k = clamp(P.getY(i) / hgt + 0.5); C.push(lerp(c0[0], c1[0], k * k), lerp(c0[1], c1[1], k * k), lerp(c0[2], c1[2], k * k)); }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })); m.position.y = y; g.add(m); paint(m, { brush: br, scale, last: 2 });
+  return m;
+}
+const FLAME_GEO = lathe([[0, 0], [0.5, 0.25], [0.64, 0.6], [0.46, 1.1], [0.22, 1.6], [0.01, 2.1]], 12);
+
+// ================================ the coast ================================
+// The watcher stands on a height. Hills run out round a bay toward the low sun, each with a beacon on it; past
+// the last, a lighthouse on a spit (not there yet when the beacons are the story), and a warship lying off it.
+// By night it is painted on a dark ground; at the end it is a drawing, dark land on a bright sea.
+const EYE = V(0, 40, 0), VIEW = dirOf(1.5, 3), SUN_DIR = dirOf(4.6, 24), SUN_R = 1.7;
+const fireAt = (k, t, t0) => { const u = t - t0; return u < 0 ? 0 : (smooth(0, 1.4, u) + 0.8 * Math.exp(-((u - 0.55) ** 2) / 0.08)) * (0.84 + 0.1 * Math.sin(t * 9.1 + k * 2.3) + 0.06 * Math.sin(t * 21.7 + k)); };
+/** The lighthouse's name: short, short, long, every six seconds. */
+const lhAt = (t, t0) => { if (t < t0) return 0; const p = (t - t0) % 6; return Math.max(pulse(0.15, 0.6, p), pulse(1.3, 1.75, p), pulse(3.0, 4.3, p)); };
+BUILD.coast = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const U = { uT: { value: 0 }, uNight: { value: 0 }, uSunDir: { value: SUN_DIR.clone() },
+    uLP: { value: Array.from({ length: 6 }, () => V(0, 0, 0)) }, uLC: { value: Array.from({ length: 6 }, () => new THREE.Color(0, 0, 0)) } };
+  const SKY_GLSL = /* glsl */`
+    uniform float uT, uNight; uniform vec3 uSunDir;
+    vec3 skyCol(vec3 d) {
+      float y = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+      float g = mix(0.36, 0.085, pow(smoothstep(0.0, 0.7, y), 0.55));
+      g += 0.12 * pow(s, 12.0) + 0.05 * pow(s, 2.5);
+      vec2 p = d.xz / (y + 0.16);
+      float cl = smoothstep(0.42, 0.7, fbm(p * vec2(0.9, 2.6) + vec2(uT * 0.004, 3.0)));
+      g *= 1.0 - 0.45 * cl * smoothstep(0.02, 0.12, d.y);
+      vec3 day = vec3(g) * vec3(1.0, 0.98, 0.94);
+      vec3 night = mix(vec3(0.022, 0.03, 0.058), vec3(0.004, 0.006, 0.016), pow(smoothstep(0.0, 0.6, y), 0.5)) * (1.0 + 0.7 * cl);
+      return mix(day, night, uNight);
+    }`;
+  const SKY_R = 1100;
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(SKY_R, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: U, fog: false,
+    vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: NOISE_GLSL + SKY_GLSL + /* glsl */`varying vec3 vDir;
+      void main() { gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  sky.position.copy(EYE); sky.frustumCulled = false; g.add(sky);
+  // the sun: a disc of nothing in front of the sky. It carries no marks, and hides the sky's behind it: the paper is left.
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(Math.tan(SUN_R * RAD) * 900, 64), GLOW(PAPER));
+  sunDisc.position.copy(EYE).addScaledVector(SUN_DIR, 900); sunDisc.lookAt(EYE); g.add(sunDisc);
+  // the sea
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(3400, 3400).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: U, fog: false,
+    vertexShader: `varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: NOISE_GLSL + SKY_GLSL + /* glsl */`
+      uniform vec3 uLP[6]; uniform vec3 uLC[6];
+      varying vec3 vW;
+      // a light's road on the water: under it, toward the eye
+      float road(vec3 Vd, vec3 Ld, float sig) {
+        vec2 a = normalize(-Vd.xz + 1e-6), b = normalize(Ld.xz + 1e-6);
+        float az = max(0.0, 1.0 - dot(a, b)), de = Vd.y - Ld.y;
+        return exp(-az / (sig * sig)) * exp(-de * de / 0.03);
+      }
+      void main() {
+        vec3 Vd = normalize(cameraPosition - vW);
+        vec2 dv = vW.xz - cameraPosition.xz; float r = length(dv), ang = atan(dv.x, -dv.y);
+        vec2 qq = vec2(ang * 46.0, log(r) * 30.0);
+        float w1 = n(qq + vec2(uT * 0.25, -uT * 0.6)), w2 = n(qq * 2.3 + vec2(-uT * 0.3, uT * 0.5) + 7.0);
+        float dash = smoothstep(0.42, 0.72, 0.6 * w1 + 0.4 * w2);
+        vec3 sk = skyCol(normalize(vec3(-Vd.x, abs(Vd.y) + 0.15 * (w1 - 0.5) + 0.02, -Vd.z)));
+        float fres = 0.1 + 0.9 * pow(1.0 - clamp(Vd.y, 0.0, 1.0), 4.0);
+        vec3 deep = mix(vec3(0.07), vec3(0.004, 0.007, 0.012), uNight);
+        vec3 c = mix(deep, sk, fres) * (0.84 + 0.32 * w2);
+        c += (1.0 - uNight) * vec3(2.5, 2.36, 2.08) * road(Vd, uSunDir, 0.085) * (0.3 + 0.7 * dash);
+        for (int i = 0; i < 6; i++) c += uLC[i] * road(Vd, normalize(uLP[i] - vW), 0.03) * (0.25 + 0.75 * dash);
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  sea.frustumCulled = false; g.add(sea);
+  // the light
+  const sunL = new THREE.DirectionalLight(0xffffff, 2); sunL.position.copy(SUN_DIR).multiplyScalar(500); g.add(sunL, sunL.target);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x333333, 0.8); g.add(hemi);
+  // the hills: az°, distance, half-widths, height, how big their marks are, how big their beacon
+  const HILLS = [[-21, 128, 62, 48, 34, 1.1, 1.0], [-10, 236, 56, 44, 30, 2.0, 1.5], [-2, 356, 70, 50, 34, 3.0, 2.0], [5.5, 512, 90, 56, 32, 4.2, 2.7], [11.5, 700, 110, 60, 28, 4.6, 3.4], [17.5, 880, 100, 40, 7, 4.0, 0]];
+  const hillMat = VC({ roughness: 1 }), stoneMat = M([0.3, 0.29, 0.27], { roughness: 1 }), ironMat = M([0.03, 0.03, 0.03]);
+  const flameGeo = lathe([[0, 0], [0.5, 0.25], [0.64, 0.6], [0.46, 1.1], [0.22, 1.6], [0.01, 2.1]], 12);
+  const flameOut = GLOW([7, 2.4, 0.4]), flameIn = GLOW([10, 6.5, 2.2]);
+  const fires = [], lands = [];
+  let tower = null, lamp = null, lampHalo = null, lampAt = V(0, 0, 0);
+  HILLS.forEach(([az, dist, rx, rz, hh, sc, bk], k) => {
+    const cx = dist * Math.sin(az * RAD), cz = -dist * Math.cos(az * RAD), n = 84, E = 1.55, seed = 3 + k * 7;
+    const hy = (x, z) => { const r2 = (x / rx) ** 2 + (z / rz) ** 2; return hh * (Math.exp(-1.6 * r2) - 0.13) * (0.8 + 0.45 * fbm(x / rx * 2.2 + seed, z / rz * 2.2, seed)) + 0.8 * (fbm(x * 0.05, z * 0.05, seed + 5) - 0.5) * Math.exp(-r2); };
+    const xy = (i, j) => [lerp(-E * rx, E * rx, j / (n - 1)), lerp(-E * rz, E * rz, i / (n - 1))];
+    const geo = surface(n, n, (i, j) => { const [x, z] = xy(i, j); return [x, hy(x, z), z]; }, (i, j) => { const [x, z] = xy(i, j), v = 0.85 + 0.3 * fbm(x * 0.05, z * 0.05, seed + 9); return [v, v, v]; });
+    const mesh = new THREE.Mesh(geo, hillMat); mesh.position.set(cx, 0, cz); g.add(mesh);
+    const P = geo.getAttribute('position'), I = geo.index.array, land = [];
+    for (let t = 0; t < I.length; t += 3) if (Math.max(P.getY(I[t]), P.getY(I[t + 1]), P.getY(I[t + 2])) > -0.4) land.push(I[t], I[t + 1], I[t + 2]);
+    const part = { ...partOf(geo), index: Uint32Array.from(land) };
+    brush.add(mesh, part, { brush: TURF, scale: sc, flow: 'fall', turn: 0.5, last: 2, cover: 1.5 });
+    brush.add(mesh, part, { brush: TURF, scale: sc * 1.7, first: 3 });
+    const top = hy(0, 0);
+    lands.push((x, z) => Math.abs(x - cx) < E * rx && Math.abs(z - cz) < E * rz && hy(x - cx, z - cz) > -1.2);
+    if (bk) {                                                     // a cairn, an iron basket, a fire
+      // (sized in the geometry, not by scaling the group: marks are placed by the geometry's own area)
+      const b = new THREE.Group(); b.position.set(0, top - 0.3 * bk, 0); mesh.add(b);
+      const cairn = new THREE.Mesh(new THREE.CylinderGeometry(1.5 * bk, 2.3 * bk, 3.4 * bk, 9), stoneMat); cairn.position.y = 1.7 * bk; b.add(cairn); paint(cairn, { brush: STONE, scale: 0.45 * bk, last: 3 });
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * bk, 1.1 * bk, 1.0 * bk, 8), ironMat); basket.position.y = 3.9 * bk; b.add(basket); paint(basket, { brush: METAL, scale: 0.45 * bk, last: 2 });
+      const fg = flameGeo.clone().scale(bk, bk, bk), fp = partOf(fg), fl = [];
+      for (let i = 0; i < 5; i++) {
+        const m = new THREE.Mesh(fg, i < 3 ? flameOut : flameIn); m.position.set((i < 3 ? 0.75 * Math.cos(i * 2.1) : 0.2 * (i - 3.5)) * bk, 4.2 * bk, (i < 3 ? 0.75 * Math.sin(i * 2.1) : 0) * bk);
+        b.add(m); brush.add(m, fp, { brush: DAB, scale: 0.42 * bk, key: 'flame' + bk }); fl.push(m);
+      }
+      const light = new THREE.PointLight(0xff8a3a, 0, 300, 2); light.position.set(0, 6.5 * bk, 0); b.add(light);
+      const hl = halo(b, [1, 0.5, 0.16]); hl.position.set(0, 5.6 * bk, 0);
+      fires.push({ fl, light, hl, bk, at: V(cx, top + 5.5 * bk, cz) });
+    } else {                                                      // the lighthouse
+      const colour = (y) => (y > 10 && y < 17 ? [0.12, 0.12, 0.12] : y > 27.4 ? [0.2, 0.2, 0.2] : [1, 1, 1]);
+      tower = new THREE.Mesh(lathe([[4.3, 0], [3.9, 5], [3.3, 16], [3.0, 26], [3.9, 26.4], [3.9, 27.3], [2.3, 27.4], [2.3, 31.6], [2.8, 32], [0.2, 35.5]], 28, colour), VC({ roughness: 0.8 }));
+      tower.position.set(26, hy(26, 0) - 0.4, 0); mesh.add(tower); paint(tower, { brush: WALL, scale: 1.5, last: 3 });
+      lamp = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 3.6, 16), GLOW([0, 0, 0])); lamp.position.y = 29.5; tower.add(lamp); paint(lamp, { brush: DAB, scale: 1.2 });
+      lampHalo = halo(tower, [1, 0.9, 0.7]); lampHalo.position.y = 29.5;
+      lampAt.set(cx + 26, hy(26, 0) + 29, cz);
+    }
+  });
+  // the sky's and the sea's marks, for the wide view and for the long lens
+  const Q = new THREE.Quaternion().setFromAxisAngle(VIEW, -47 * RAD), Qi = Q.clone().invert();   // the hatching leans: the sky's "down" is turned about the line of sight
+  const wide = new THREE.Group(), tele_ = new THREE.Group(); g.add(wide, tele_);
+  const skyC = (grp, part, scale) => { const c = new THREE.Group(); c.position.copy(EYE); c.quaternion.copy(Q); grp.add(c); brush.add(c, part, { scale, last: 2, brush: SKY, flow: 'fall', turn: 0.22, stretch: 2.3, refine: 0.7, cover: 1.0 }); };
+  skyC(wide, domePart(-46, 62, -3, 54, 1.5, SKY_R - 4, Qi), 6.5);
+  skyC(tele_, domePart(5, 26, -4, 6, 0.6, SKY_R - 4, Qi), 2.6);
+  const seaC = (grp, part, s, s2) => {
+    const c = new THREE.Group(); c.position.set(0, 0.05, 0); grp.add(c);
+    const o = { brush: WATER, stretch: 1.5, field: () => [1, 0, 0], flow: 'fall', turn: 0.2, refine: 0.8 };
+    brush.add(c, part, { ...o, scale: s, last: 2 }); if (s2) brush.add(c, part, { ...o, scale: s2, first: 3 });
+  };
+  const wet = (x, z) => !lands.some((f) => f(x, z));
+  [[96, 220, 2.4, 5.5, 22], [220, 480, 5, 11, 26], [480, 1160, 11, 0, 34]].forEach(([r0, r1, s, s2, nr]) => seaC(wide, sectorPart(r0, r1, -46, 62, nr, 96, wet), s, s2));
+  seaC(tele_, sectorPart(420, 1160, 6, 25, 40, 40, wet), 3.0, 6.5);
+  // a warship lying off the point, broadside on, with a signal lamp on the bridge
+  const ship = new THREE.Group(); { const az = 15.2 * RAD, d = 590; ship.position.set(d * Math.sin(az), 0, -d * Math.cos(az)); ship.rotation.y = -az; } g.add(ship);
+  const hull = new THREE.Mesh(boxes([[0, 1.5, 0, 44, 3.4, 6], [23.5, 2.1, 0, 4, 2.2, 3.4], [-1, 4.6, 0, 17, 2.8, 4.6], [4, 7, 0, 6, 2, 4], [-4.5, 7.6, 0, 2.4, 4.6, 2.4], [-9.5, 7.2, 0, 2.4, 3.8, 2.4], [13.5, 4, 0, 6, 1.6, 4.4], [-16, 4, 0, 6, 1.6, 4.4], [4.5, 12.5, 0, 0.5, 9, 0.5], [4.5, 14, 0, 5, 0.3, 0.3]]),
+    M([0.07, 0.075, 0.085], { roughness: 0.6 })); ship.add(hull); paint(hull, { brush: METAL, scale: 1.1, last: 3 });
+  const shipLamp = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 1.3), GLOW([0, 0, 0])); shipLamp.position.set(7.4, 8.6, 2.6); ship.add(shipLamp); paint(shipLamp, { brush: DAB, scale: 0.7, last: 3 });
+  const shipHalo = halo(ship, [1, 0.95, 0.8]); shipHalo.position.copy(shipLamp.position);
+  const shipAt = V(0, 0, 0), shipSays = morse('-.-. --.- -.. .', 0.19);
+
+  const view = (az, el) => EYE.clone().addScaledVector(dirOf(el, az), 500);
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion().setFromUnitVectors(VIEW, SUN_DIR), dv = V(0, 0, 0);
+  function update(t, S, u) {
+    const draw = !!S.draw, mode = S.mode, T = t - S.t, F = S.fires || [], tele = mode === 'tele';
+    U.uT.value = t; U.uNight.value = draw ? 0 : 1;
+    sunDisc.visible = draw; sunL.intensity = draw ? 0.9 : 0;
+    hemi.intensity = draw ? 0.75 : 0.3; hemi.color.setRGB(...(draw ? [1, 1, 1] : [0.1, 0.14, 0.3])); hemi.groundColor.setRGB(...(draw ? [0.2, 0.2, 0.2] : [0.01, 0.01, 0.02]));
+    hillMat.color.setRGB(...(draw ? [0.09, 0.09, 0.088] : [0.22, 0.24, 0.2]));
+    fires.forEach((f, k) => {
+      const on = draw || F[k] === undefined ? 0 : fireAt(k, t, F[k]);
+      f.fl.forEach((m, i) => { const w = 0.75 + 0.25 * Math.sin(t * (7 + i * 1.7) + i * 2 + k), hgt = (i < 3 ? 1.5 : 1.0) * (0.8 + 0.35 * Math.sin(t * (9.3 + i * 2.1) + i + k * 3)); m.visible = on > 0.02; m.scale.set(w * Math.min(1, on) * (i < 3 ? 1.5 : 0.9), hgt * on * 1.6, w * Math.min(1, on) * (i < 3 ? 1.5 : 0.9)); m.rotation.y = t * 1.3 + i; });
+      f.light.intensity = 420 * f.bk * f.bk * on; setHalo(f.hl, 17 * f.bk, 0.5 * Math.min(1.3, on));
+      U.uLP.value[k].copy(f.at); U.uLC.value[k].setRGB(3.2, 1.25, 0.3).multiplyScalar(on);
+    });
+    tower.visible = mode !== 'near' && mode !== 'chain';          // no lighthouse yet in the watchman's night
+    const lh = draw || S.lh === undefined ? 0 : lhAt(t, S.lh);
+    lamp.material.color.setRGB(11 * lh + (draw ? 0.5 : 0.01), 9.6 * lh + (draw ? 0.5 : 0.01), 7 * lh + (draw ? 0.5 : 0.012)); setHalo(lampHalo, tele ? 30 : 90, lh * (tele ? 0.7 : 0.8));
+    U.uLP.value[5].copy(lampAt); U.uLC.value[5].setRGB(3.4, 3.0, 2.2).multiplyScalar(lh);
+    ship.visible = tele;
+    if (tele) { const sg = shipSays(T - 9.4); shipLamp.material.color.setRGB(0.03 + 12 * sg, 0.03 + 11 * sg, 0.03 + 8.5 * sg); setHalo(shipHalo, 15, 0.75 * sg); shipLamp.getWorldPosition(shipAt); U.uLP.value[0].copy(shipAt); U.uLC.value[0].setRGB(2.4, 2.2, 1.7).multiplyScalar(sg); }
+    wide.visible = !tele; tele_.visible = tele;
+    const ground = draw ? null : [0.012, 0.015, 0.026];
+    if (mode === 'near') return { p: EYE, q: view(lerp(-19.4, -20.4, u), lerp(-2.0, -2.6, u)), fov: lerp(21.5, 18.5, u), focus: 130, ground };
+    if (mode === 'chain') { const e = smooth(30, 52, T); return { p: EYE, q: view(lerp(3, 7.5, e), lerp(1.5, -0.2, e)), fov: lerp(37, 36.4, u) - 13.4 * e, focus: lerp(190, 330, e), ground }; }
+    if (tele) return { p: EYE, q: view(lerp(14.9, 15.3, u), -1.35), fov: lerp(7.4, 6.8, u), focus: 600, ground };
+    if (mode === 'sun') {                                        // into the sun
+      const e = smooth(0.12, 0.9, u); qa.identity().slerp(qb, smooth(0.08, 0.62, u)); dv.copy(VIEW).applyQuaternion(qa);
+      return { p: EYE, q: EYE.clone().addScaledVector(dv, 500), fov: 37 * Math.pow(1.1 / 37, e), focus: lerp(190, 500, e), ground };
+    }
+    return { p: EYE, q: view(3, 1.5), fov: lerp(38.5, 37, u), focus: 190, ground };
+  }
+  return { g, update };
+};
+
+// ================================ the mask ================================
+// Light through a stencil, drawn down through a lens to a quarter of the size, onto a wafer that steps along
+// under it: one flash, one die. What was open in the mask is lit on the wafer; the circuit is its shadow.
+const EXPOSE = [0.9, 3.9, 6.9, 9.9, 12.9], PITCH = 8.6;   // seconds into the picture
+const MASK = (() => {
+  const n = 22, open = Array.from({ length: n }, () => new Array(n).fill(false)), r = mulberry32(4041);
+  for (let k = 0; k < 10; k++) {
+    let i = 1 + Math.floor(r() * (n - 2)), j = 1 + Math.floor(r() * (n - 2)), dir = Math.floor(r() * 4);
+    for (let seg = 0, ns = 2 + Math.floor(r() * 3); seg < ns; seg++) {
+      for (let c = 0, len = 3 + Math.floor(r() * 6); c < len; c++) { if (i < 1 || j < 1 || i > n - 2 || j > n - 2) break; open[i][j] = true; i += [1, 0, -1, 0][dir]; j += [0, 1, 0, -1][dir]; }
+      dir = (dir + (r() < 0.5 ? 1 : 3)) % 4;
+    }
+  }
+  const cells = []; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) cells.push([(i - (n - 1) / 2) * 1.5, (j - (n - 1) / 2) * 1.5, open[i][j]]);
+  return { n, cells, c: 1.5, half: n * 0.75 };
+})();
+BUILD.mask = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const dark = M([0.05, 0.05, 0.065], { roughness: 0.55, metalness: 0.4 });
+  g.add(new THREE.HemisphereLight(0x2a2a55, 0x000000, 1.0));
+  const rim = new THREE.DirectionalLight(0x6a5a4a, 0.7); rim.position.set(-60, 40, 60); g.add(rim, rim.target);
+  // the room: a drum of dark wall round it and a floor, to carry the glow
+  const wallGeo = new THREE.CylinderGeometry(125, 125, 170, 48, 6, true); { const N = wallGeo.getAttribute('normal'); for (let i = 0; i < N.count; i++) N.setXYZ(i, -N.getX(i), 0, -N.getZ(i)); }
+  const wall = new THREE.Mesh(wallGeo, M([0.03, 0.026, 0.05], { side: THREE.BackSide })); wall.position.y = 60; g.add(wall);
+  paint(wall, { brush: WALL, scale: 4.2, last: 2 });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(125, 48).rotateX(-Math.PI / 2), M([0.035, 0.03, 0.055], { roughness: 0.7 })); floor.position.y = -2.7; g.add(floor); paint(floor, { brush: WALL, scale: 3, last: 2 });
+  // the stage, and four posts up to the lamp house
+  const frame = new THREE.Mesh(boxes([[0, -1.7, 0, 66, 2, 66, 0.9, 0.9, 1], ...[[-21, -21], [21, -21], [-21, 21], [21, 21]].map(([x, z]) => [x, 27, z, 1.3, 56, 1.3, 1, 1, 1]),
+    [0, 55.4, 0, 46, 1.6, 46, 1, 1, 1], [-18.2, 40.3, 0, 2.6, 1.4, 39, 1, 1, 1], [18.2, 40.3, 0, 2.6, 1.4, 39, 1, 1, 1], [0, 40.3, -18.2, 39, 1.4, 2.6, 1, 1, 1], [0, 40.3, 18.2, 39, 1.4, 2.6, 1, 1, 1]]), VC({ roughness: 0.5, metalness: 0.4, color: new THREE.Color(0.06, 0.06, 0.08) }));
+  g.add(frame); paint(frame, { brush: METAL, scale: 1.4, last: 2 });
+  // the lamp
+  const house = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8, 4, 24), dark); house.position.y = 52.6; g.add(house); paint(house, { brush: METAL, scale: 1, last: 3 });
+  const src = new THREE.Mesh(new THREE.CircleGeometry(5.2, 32).rotateX(Math.PI / 2), GLOW([0, 0, 0])); src.position.y = 50.5; g.add(src); paint(src, { brush: DAB, scale: 0.8, last: 3 });
+  const srcHalo = halo(g, [0.6, 0.45, 1]); srcHalo.position.set(0, 50, 0);
+  const srcLight = new THREE.PointLight(0x9a7bff, 0, 0, 2); srcLight.position.set(0, 48, 0); g.add(srcLight);
+  // the mask: what is shut, and what is open
+  const shut = MASK.cells.filter((c) => !c[2]), open = MASK.cells.filter((c) => c[2]);
+  const plate = new THREE.Mesh(boxes(shut.map(([x, z]) => [x, 40, z, 1.5, 0.5, 1.5, 1, 1, 1])), VC({ roughness: 0.4, metalness: 0.5, color: new THREE.Color(0.07, 0.07, 0.09) }));
+  g.add(plate); paint(plate, { brush: METAL, scale: 0.7, last: 2 });
+  const holes = new THREE.Mesh(boxes(open.map(([x, z]) => [x, 40, z, 1.42, 0.2, 1.42])), GLOW([0, 0, 0])); g.add(holes); paint(holes, { brush: DAB, scale: 0.5, last: 3 });
+  // the light on its way down: the cone to the mask, and a thread from each opening through the lens to its place on the die
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(5.2 * Math.SQRT2, MASK.half * Math.SQRT2, 10, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); cone.position.y = 45.4; g.add(cone);
+  const env1 = new THREE.Mesh(new THREE.CylinderGeometry(MASK.half * Math.SQRT2, 6.6 * Math.SQRT2, 32, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); env1.position.y = 24; g.add(env1);
+  const env2 = new THREE.Mesh(new THREE.CylinderGeometry(6.6 * Math.SQRT2, MASK.half / 4 * Math.SQRT2, 7.7, 4, 1, true).rotateY(Math.PI / 4), ADD([0, 0, 0])); env2.position.y = 4.15; g.add(env2);
+  const rp = [], rn = [];
+  const quad = (a, b, e, wa, wb) => { const A0 = a.clone().addScaledVector(e, wa), A1 = a.clone().addScaledVector(e, -wa), B0 = b.clone().addScaledVector(e, wb), B1 = b.clone().addScaledVector(e, -wb), nn = b.clone().sub(a).cross(e).normalize();
+    for (const p of [A0, A1, B0, A1, B1, B0]) { rp.push(p.x, p.y, p.z); rn.push(nn.x, nn.y, nn.z); } };
+  for (const [x, z] of open) { const a = V(x, 39.8, z), b = V(-x / 4, 0.4, -z / 4), d = b.clone().sub(a).normalize(), e1 = V(1, 0, 0).cross(d).normalize(), e2 = d.clone().cross(e1).normalize(); quad(a, b, e1, 0.16, 0.05); quad(a, b, e2, 0.16, 0.05); }
+  const threadGeo = new THREE.BufferGeometry(); threadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3)); threadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(rn, 3));
+  const threads = new THREE.Mesh(threadGeo, ADD([0, 0, 0])); g.add(threads); brush.add(threads, partOf(twoSided(threadGeo)), { brush: DAB, scale: 0.55, flow: 'fall', turn: 0.1, last: 2 });
+  // the lens
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshStandardMaterial({ color: new THREE.Color(0.5, 0.6, 0.9), roughness: 0.08, transparent: true, opacity: 0.22, depthWrite: false })); lens.scale.set(7.2, 1.7, 7.2); lens.position.y = 8; g.add(lens);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(7.9, 0.75, 10, 40).rotateX(Math.PI / 2), dark); ring.position.y = 8; g.add(ring); paint(ring, { brush: METAL, scale: 0.6, last: 3 });
+  const arms = new THREE.Mesh(boxes([[-14.6, 8, 0, 13, 0.9, 1.0], [14.6, 8, 0, 13, 0.9, 1.0], [0, 8, -14.6, 1.0, 0.9, 13], [0, 8, 14.6, 1.0, 0.9, 13], [-21, 8, 0, 1.0, 0.9, 43], [21, 8, 0, 1.0, 0.9, 43], [0, 8, -21, 43, 0.9, 1.0], [0, 8, 21, 43, 0.9, 1.0]]), dark); g.add(arms); paint(arms, { brush: METAL, scale: 0.8, last: 2 });
+  // the wafer: it steps along; each die keeps what the light left on it
+  const waf = new THREE.Group(); g.add(waf);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 0.6, 72), M([0.075, 0.08, 0.12], { roughness: 0.38, metalness: 0.55 })); disc.position.y = -0.3; waf.add(disc); paint(disc, { brush: METAL, scale: 1.5, last: 2 });
+  const lines = []; for (let k = -3; k <= 2; k++) { const c = (k + 0.5) * PITCH, len = 2 * Math.sqrt(27 * 27 - c * c) - 1; lines.push([c, 0.03, 0, 0.14, 0.05, len, 1, 1, 1], [0, 0.03, c, len, 0.05, 0.14, 1, 1, 1]); }
+  const scribe = new THREE.Mesh(boxes(lines), M([0.2, 0.2, 0.28], { roughness: 0.5 })); waf.add(scribe); paint(scribe, { brush: METAL, scale: 0.5, last: 2 });
+  const dieGeo = boxes(open.map(([x, z]) => [-x / 4, 0.08, -z / 4, 0.36, 0.08, 0.36])), diePart = partOf(dieGeo);
+  const dies = EXPOSE.map((te, k) => { const m = new THREE.Mesh(dieGeo, GLOW([0, 0, 0])); m.position.x = (k - 2) * PITCH; waf.add(m); brush.add(m, diePart, { brush: DAB, scale: 0.3, key: 'die', last: 3 }); return m; });
+  const dieLight = new THREE.PointLight(0xb9a0ff, 0, 0, 2); dieLight.position.set(0, 2.5, 0); g.add(dieLight);
+  const dieHalo = halo(g, [0.7, 0.55, 1]); dieHalo.position.set(0, 1, 0);
+
+  function update(t0, S, u) {
+    const t = t0 - S.t; let on = 0, pos = 0;
+    EXPOSE.forEach((te, k) => { on = Math.max(on, pulse(te, te + 1.7, t, 0.1)); if (k < EXPOSE.length - 1) pos += smooth(te + 1.9, te + 2.9, t); });
+    on *= 0.92 + 0.08 * Math.sin(t * 31);
+    waf.position.x = (2 - pos) * PITCH;
+    src.material.color.setRGB(0.25 + 9 * on, 0.18 + 7 * on, 0.5 + 14 * on); setHalo(srcHalo, 26, 0.1 + 0.9 * on);
+    srcLight.intensity = 1100 + 5200 * on; dieLight.intensity = 900 * on; setHalo(dieHalo, 20, 0.7 * on);
+    holes.material.color.setRGB(0.05 + 2.6 * on, 0.03 + 1.8 * on, 0.1 + 5 * on);
+    cone.material.color.setRGB(0.1 * on, 0.055 * on, 0.24 * on); env1.material.color.setRGB(0.028 * on, 0.016 * on, 0.075 * on); env2.material.color.setRGB(0.07 * on, 0.04 * on, 0.17 * on);
+    threads.material.color.setRGB(1.5 * on, 0.95 * on, 3.2 * on); threads.visible = on > 0.01;
+    dies.forEach((m, k) => {
+      const te = EXPOSE[k], now = pulse(te, te + 1.7, t, 0.1), kept = smooth(te + 0.3, te + 1.7, t);
+      m.visible = t > te - 0.1; m.material.color.setRGB(5 * now + 2.2 * kept, 4 * now + 1.45 * kept, 8 * now + 0.45 * kept);
+    });
+    const e = smooth(0, 1, u);
+    const d2 = smooth(0.42, 0.95, u);                              // the whole machine, then down to the wafer
+    return { p: V(lerp(17, 10, d2), lerp(33, 13, d2) - 2 * e, lerp(96, 44, d2)), q: V(lerp(0, -5, d2), lerp(24, 3.5, d2), 0), fov: 40, focus: lerp(60, 30, d2), ground: [0.014, 0.009, 0.03] };
+  }
+  return { g, update };
+};
+
+// ================================ the chip ================================
+// Low over what was drawn: blocks and streets, and lights on them that are on, or off.
+BUILD.chip = () => {
+  const g = new THREE.Group(); scene.add(g);
+  g.add(new THREE.HemisphereLight(0x3a4a7a, 0x05050a, 0.55));
+  const top = new THREE.DirectionalLight(0x8877cc, 0.5); top.position.set(20, 80, 30); g.add(top, top.target);
+  const N = 44, P4 = 4, near = [], far = [], lamps = [], r = mulberry32(977);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const x = (i - (N - 1) / 2) * P4, z = (j - (N - 1) / 2) * P4, a = r(), tall = r() < 0.06, hh = tall ? 6 + 3.5 * r() : 0.7 + 3.2 * a * a, sx = 2.4 + 0.9 * r(), sz = 2.4 + 0.9 * r(), v = 0.7 + 0.6 * r(), cu = r() < 0.15;
+    const item = [x, hh / 2, z, sx, hh, sz, ...(cu ? [0.2 * v, 0.11 * v, 0.06 * v] : [0.085 * v, 0.095 * v, 0.14 * v])];
+    const d = Math.hypot(x - 2, z + 4);
+    (d < 60 ? near : far).push(item);
+    if (r() < 0.3 && d < 84) lamps.push({ x, y: hh + 0.07, z, sx: sx * 0.72, sz: sz * 0.72, warm: r() < 0.72, per: 1.2 + 2.4 * r(), ph: r() * 9, id: lamps.length });
+  }
+  const blockMat = VC({ roughness: 0.6, metalness: 0.2 });
+  const nearM = new THREE.Mesh(boxes(near), blockMat), farM = new THREE.Mesh(boxes(far), blockMat); g.add(nearM, farM);
+  paint(nearM, { brush: METAL, scale: 1.25, last: 2 }); paint(nearM, { brush: METAL, scale: 2.5, first: 3 });
+  paint(farM, { brush: METAL, scale: 2.6, last: 2 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(420, 420).rotateX(-Math.PI / 2), M([0.022, 0.024, 0.04], { roughness: 0.7 })); g.add(floor); paint(floor, { brush: WALL, scale: 2.6, last: 2 });
+  const capGeo = new THREE.BoxGeometry(2.1, 0.14, 2.1), capPart = partOf(capGeo), warmMat = GLOW([7, 3.3, 0.7]), coolMat = GLOW([3.6, 3.4, 5.6]);
+  for (const L of lamps) {
+    L.m = new THREE.Mesh(capGeo, L.warm ? warmMat : coolMat); L.m.position.set(L.x, L.y, L.z); L.m.scale.set(L.sx / 2.1, 1, L.sz / 2.1); g.add(L.m);
+    brush.add(L.m, capPart, { brush: DAB, scale: 0.9, key: 'cap', last: 3 });
+    L.h = halo(g, L.warm ? [1, 0.5, 0.14] : [0.55, 0.55, 1]); L.h.position.set(L.x, L.y + 0.4, L.z);
+  }
+  // a few lamps that really light their street, where the eye is
+  const glows = [[-10, 6, 14, 0xff9a4a], [8, 5, -6, 0xff9a4a], [-22, 6, -10, 0x8a8aff], [16, 6, 20, 0xff9a4a], [-2, 7, -30, 0x8a8aff]].map(([x, y, z, c], k) => { const p = new THREE.PointLight(c, 0, 60, 2); p.position.set(x, y, z); g.add(p); return p; });
+  // signals: bright dabs running along the streets
+  const sigGeo = new THREE.SphereGeometry(0.5, 10, 8), sigPart = partOf(sigGeo), sigMat = GLOW([5, 4.5, 8]);
+  const sigs = Array.from({ length: 16 }, (_, k) => { const m = new THREE.Mesh(sigGeo, sigMat); g.add(m); brush.add(m, sigPart, { brush: DAB, scale: 0.6, key: 'sig', last: 3 }); const hl = halo(g, [0.6, 0.55, 1]);
+    return { m, hl, along: k % 2, line: (Math.floor(r() * 26) - 13) * P4, sp: (12 + 16 * r()) * (r() < 0.5 ? -1 : 1), ph: r() * 200 }; });
+  const fog = new THREE.Fog(new THREE.Color(0.012, 0.012, 0.022), 70, 230);
+  function update(t, s, u) {
+    for (const L of lamps) { const on = h2(L.id, Math.floor((t + L.ph) / L.per), 5) > 0.46; L.m.visible = on; setHalo(L.h, 3.8, on ? 0.6 : 0); }
+    glows.forEach((p, k) => { p.intensity = 260 * (0.6 + 0.4 * (h2(k, Math.floor(t / 1.7 + k * 0.37), 9) > 0.4 ? 1 : 0.25)); });
+    for (const S of sigs) { const w = ((S.ph + t * S.sp) % 150 + 150) % 150 - 75; S.m.position.set(S.along ? w : S.line, 0.6, S.along ? S.line : w); S.hl.position.copy(S.m.position); setHalo(S.hl, 4.5, 0.8); }
+    return { p: V(lerp(-62, -47, u), lerp(17, 13.5, u), lerp(74, 59, u)), q: V(4, 0, -6), fov: 38, focus: 36, ground: [0.012, 0.012, 0.022], fog };
+  }
+  return { g, update };
+};
+
+// ================================ the cable, and the glass ================================
+// Two places: the sea floor, where a cable lies with light going down it in pulses that are there or not;
+// and a bench with one strand of glass, where the light dies in a hand's length until the glass is made clean.
+BUILD.fibre = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const sea = new THREE.Group(), lab = new THREE.Group(); g.add(sea, lab);
+  // ---- the sea floor
+  sea.add(new THREE.HemisphereLight(0x4a86c0, 0x020408, 1.1));
+  const water = drum(sea, 470, 320, 130, [0.003, 0.01, 0.028], [0.02, 0.075, 0.14], 13, WATER); water.position.z = -150;
+  const bedH = (x, z) => 6.4 * (fbm(x * 0.012, z * 0.012, 3) - 0.5) + 0.5 * Math.sin((x * 0.6 + z * 0.25) * 0.35 + 2 * fbm(x * 0.03, z * 0.03, 8));
+  const bedMat = VC({ roughness: 1 });
+  for (const [x0, x1, z0, z1, n, sc] of [[-110, 110, -80, 80, 100, 2.3], [-200, 200, -250, -80, 80, 4.2], [-320, 320, -480, -250, 50, 7.5]]) {
+    const xz = (i, j) => [lerp(x0, x1, j / (n - 1)), lerp(z0, z1, i / (n - 1))];
+    const m = new THREE.Mesh(faceUp(surface(n, n, (i, j) => { const [x, z] = xz(i, j); return [x, bedH(x, z), z]; }, (i, j) => { const [x, z] = xz(i, j), v = 0.7 + 0.6 * fbm(x * 0.05, z * 0.05, 5); return [0.3 * v, 0.33 * v, 0.36 * v]; })), bedMat);
+    sea.add(m); paint(m, { brush: TURF, scale: sc, flow: 'fall', turn: 0.5, last: 2 }); paint(m, { brush: TURF, scale: sc * 1.8, first: 3 });
+  }
+  const cpts = []; for (let k = 0; k <= 25; k++) { const z = 66 - k * 21, x = -8 + 14 * Math.sin(k * 0.55) + k * 1.4; cpts.push(V(x, bedH(x, z) + 1.0, z)); }
+  const curve = new THREE.CatmullRomCurve3(cpts);
+  const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 260, 1.0, 10), M([0.025, 0.028, 0.035], { roughness: 0.5 })); sea.add(cable); paint(cable, { brush: METAL, scale: 0.8, last: 3 });
+  const rr = mulberry32(51);
+  for (let k = 0; k < 16; k++) {
+    const x = -80 + 160 * rr(), z = 40 - 220 * rr(), s = 2 + 5 * rr(); if (Math.abs(x - curve.getPoint(clamp((66 - z) / 525)).x) < 9) continue;
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 1).scale(1.3, 0.6, 1), M([0.2, 0.21, 0.22], { roughness: 1 })); m.position.set(x, bedH(x, z) + s * 0.2, z); m.rotation.y = rr() * 6; sea.add(m); paint(m, { brush: STONE, scale: 0.9, last: 3 });
+  }
+  const NP = 9, pulseGeo = new THREE.SphereGeometry(1.5, 12, 8).scale(1, 1, 2.8), pulsePart = partOf(pulseGeo), pulseMat = GLOW([8, 11, 15]);
+  const pulses = Array.from({ length: NP }, (_, i) => {
+    const m = new THREE.Mesh(pulseGeo, pulseMat); sea.add(m); brush.add(m, pulsePart, { brush: DAB, scale: 0.7, key: 'pulse', last: 3 });
+    const hl = halo(sea, [0.5, 0.75, 1]), L = i % 3 === 0 ? new THREE.PointLight(0x9fd0ff, 0, 110, 2) : null; if (L) sea.add(L);
+    return { m, hl, L };
+  });
+  const seaFog = new THREE.Fog(new THREE.Color(0.004, 0.02, 0.05), 40, 400);
+  // ---- the bench
+  lab.add(new THREE.HemisphereLight(0x2a3a55, 0x050505, 0.7));
+  { const key = new THREE.DirectionalLight(0x8fa6c8, 1.1); key.position.set(-40, 90, 80); lab.add(key, key.target); }
+  drum(lab, 170, 220, 70, [0.02, 0.022, 0.03], [0.035, 0.04, 0.06], 6.5);
+  const bench = new THREE.Mesh(new THREE.PlaneGeometry(420, 240).rotateX(-Math.PI / 2), M([0.06, 0.052, 0.055], { roughness: 0.45, metalness: 0.2 })); lab.add(bench);
+  paint(bench, { brush: PLANK, scale: 2.2, field: () => [1, 0, 0], flow: 'fall', turn: 0.15, last: 2 });
+  const spts = [[-60, 9, 8], [-41, 4, 18], [-22, 11, 2], [-3, 4, 14], [16, 12, -2], [34, 4, 12], [50, 10, 0], [62, 8, 6]].map((p) => V(...p)), strand = new THREE.CatmullRomCurve3(spts);
+  const glass = new THREE.Mesh(new THREE.TubeGeometry(strand, 300, 0.42, 8), GLOW([0.06, 0.09, 0.13])); lab.add(glass); paint(glass, { brush: METAL, scale: 0.5, last: 3 });
+  const dark = M([0.05, 0.05, 0.06], { roughness: 0.5, metalness: 0.4 });
+  const stands = new THREE.Mesh(boxes([...[0, 2, 4, 6].map((k) => [spts[k].x, spts[k].y / 2 - 0.3, spts[k].z, 0.9, spts[k].y - 0.6, 0.9]), [-67.5, 5, 8, 13, 10, 9], [70, 5, 6, 13, 10, 9]]), dark); lab.add(stands); paint(stands, { brush: METAL, scale: 0.9, last: 3 });
+  const K = 48, segs = Array.from({ length: K }, (_, k) => {
+    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 7 }, (_, j) => strand.getPointAt((k + j / 6) / K))), 6, 0.62, 8), m = new THREE.Mesh(geo, GLOW([0, 0, 0]));
+    lab.add(m); brush.add(m, partOf(geo), { brush: DAB, scale: 0.5, last: 3 }); return m;
+  });
+  const glows = Array.from({ length: 8 }, (_, k) => { const s = (k + 0.5) / 8, hl = halo(lab, [0.55, 0.8, 1]); hl.position.copy(strand.getPointAt(s)); const L = new THREE.PointLight(0x9fd0ff, 0, 70, 2); L.position.copy(hl.position); L.position.y += 3; lab.add(L); return { s, hl, L }; });
+  const lampSpot = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), GLOW([0, 0, 0])); lampSpot.position.set(-60.6, 9, 8); lab.add(lampSpot); paint(lampSpot, { brush: DAB, scale: 0.5, last: 3 });
+  const lampHalo = halo(lab, [0.6, 0.85, 1]); lampHalo.position.copy(lampSpot.position);
+  const eyeSpot = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 8), GLOW([0, 0, 0])); eyeSpot.position.set(62.8, 8, 6); lab.add(eyeSpot); paint(eyeSpot, { brush: DAB, scale: 0.5, last: 3 });
+  const eyeHalo = halo(lab, [0.7, 1, 0.8]); eyeHalo.position.copy(eyeSpot.position);
+
+  function update(t, S, u) {
+    const T = t - S.t, isSea = S.mode === 'sea';
+    sea.visible = isSea; lab.visible = !isSea;
+    if (isSea) {
+      const tt = t * 0.055;
+      pulses.forEach((P, i) => {
+        const ph = tt + i / NP, s = ph % 1, on = h2(Math.floor(ph) * NP + i, 7, 3) > 0.36 ? 1 : 0, a = on * smooth(0, 0.03, s) * (1 - smooth(0.92, 1, s));
+        curve.getPointAt(s, P.m.position); curve.getTangentAt(s, tmpV); tmpV.add(P.m.position); P.m.lookAt(tmpV); P.m.visible = a > 0.02; P.m.scale.setScalar(Math.max(a, 0.01));
+        P.hl.position.copy(P.m.position); setHalo(P.hl, 30, 0.75 * a);
+        if (P.L) { P.L.position.copy(P.m.position); P.L.position.y += 6; P.L.intensity = 1500 * a; }
+      });
+      const k = S.k ? 1 : 0, e = smooth(0, 1, u);
+      const p = k ? V(lerp(52, 34, e), 0, lerp(44, 10, e)) : V(lerp(-13, -9, e), 0, lerp(62, 50, e)); p.y = bedH(p.x, p.z) + (k ? lerp(22, 14, e) : lerp(6, 8, e));
+      return { p, q: k ? V(0, 0, -130) : V(6, 0, -70), fov: k ? 38 : 44, focus: k ? 80 : 45, ground: [0.004, 0.014, 0.036], fog: seaFog };
+    }
+    // the strand: light goes in at 11 s; it is gone in a few spans, until the glass is made clean (21.7 s)
+    const I0 = smooth(11.0, 11.7, T), lam = 0.13 + 9 * smooth(21.7, 24.8, T) ** 2;
+    const bright = (s) => I0 * Math.exp(-s / lam) * (0.3 + 0.7 * smooth(-0.1, 0.6, Math.sin(TAU * (s * 3.2 - T * 0.6))));
+    segs.forEach((m, k) => { const b = bright((k + 0.5) / K); m.visible = b > 0.012; m.material.color.setRGB(8 * b, 11 * b, 15 * b); });
+    for (const G of glows) { const b = bright(G.s); setHalo(G.hl, 24, 0.5 * b); G.L.intensity = 700 * b; }
+    const lampOn = smooth(1.2, 2.2, T) * (0.92 + 0.08 * Math.sin(t * 23));
+    lampSpot.material.color.setRGB(0.02 + 8 * lampOn, 0.02 + 11 * lampOn, 0.03 + 15 * lampOn); setHalo(lampHalo, 20, 0.8 * lampOn);
+    const got = bright(1); eyeSpot.material.color.setRGB(0.02 + 6 * got, 0.02 + 14 * got, 0.02 + 8 * got); setHalo(eyeHalo, 26, 0.9 * got);
+    return { p: V(lerp(-10, 8, u), lerp(24, 19, u), lerp(96, 84, u)), q: V(lerp(-6, 4, u), 7, 4), fov: 40, focus: 90, ground: [0.012, 0.014, 0.022] };
+  }
+  return { g, update };
+};
+
+// ================================ the torches ================================
+// Polybius's telegraph: two screens on a wall with five torches behind each. So many raised on the left is the
+// row of the letter, so many on the right is its place in the row.
+BUILD.torches = () => {
+  const g = new THREE.Group(); scene.add(g);
+  g.add(new THREE.HemisphereLight(0x22346a, 0x020204, 0.6));
+  const moon = new THREE.DirectionalLight(0x6a80c0, 0.45); moon.position.set(-80, 120, 90); g.add(moon, moon.target);
+  drum(g, 620, 560, 200, [0.016, 0.022, 0.045], [0.003, 0.005, 0.014], 12, SKY);
+  const earth = new THREE.Mesh(new THREE.PlaneGeometry(900, 500).rotateX(-Math.PI / 2), M([0.05, 0.05, 0.04], { roughness: 1 })); earth.position.z = 130; g.add(earth); paint(earth, { brush: TURF, scale: 5, last: 2 });
+  const R = mulberry32(88), bl = [[0, 10, 0, 250, 20, 8, 0.3, 0.28, 0.25]], Hh = 20, courses = 7, bw = 10.5;
+  for (let c = 0; c < courses; c++) for (let k = -12; k <= 12; k++) { const v = 0.7 + 0.6 * R(); bl.push([k * bw + (c % 2 ? bw / 2 : 0), (c + 0.5) * Hh / courses, 4.1 - 0.3 * R(), bw - 0.35, Hh / courses - 0.3, 0.8, 0.5 * v, 0.46 * v, 0.4 * v]); }
+  for (let k = -10; k <= 10; k++) bl.push([k * 12, 22.2, 3.2, 6.6, 4.4, 2.4, 0.46, 0.42, 0.37]);
+  const wall = new THREE.Mesh(boxes(bl), VC({ roughness: 1 })); g.add(wall); paint(wall, { brush: STONE, scale: 1.5, last: 2 }); paint(wall, { brush: STONE, scale: 2.6, first: 3 });
+  const CX = [-31, 31], RISE = 5.4;
+  const screens = new THREE.Mesh(boxes(CX.flatMap((cx) => [[cx, 23.7, 0, 25, 7.4, 0.7, 0.17, 0.11, 0.06], [cx - 12.6, 24, 0, 0.9, 8.4, 1.1, 0.1, 0.07, 0.04], [cx + 12.6, 24, 0, 0.9, 8.4, 1.1, 0.1, 0.07, 0.04]])), VC({ roughness: 0.9 })); g.add(screens); paint(screens, { brush: PLANK, scale: 0.9, last: 3 });
+  const fg = FLAME_GEO.clone().scale(1.7, 1.7, 1.7), fp = partOf(fg), outM = GLOW([7, 2.4, 0.4]), inM = GLOW([10, 6.5, 2.2]), poleGeo = new THREE.BoxGeometry(0.4, 9, 0.4).translate(0, 4.5, 0), wood = M([0.1, 0.07, 0.04]);
+  const torch = CX.map((cx) => Array.from({ length: 5 }, (_, i) => {
+    const b = new THREE.Group(); b.position.set(cx + (i - 2) * 4.6, 14.2, -2.4); g.add(b);
+    const pole = new THREE.Mesh(poleGeo, wood); b.add(pole); paint(pole, { brush: PLANK, scale: 0.35, last: 3 });
+    const fl = [outM, inM].map((mat, j) => { const m = new THREE.Mesh(fg, mat); m.position.y = 9; b.add(m); brush.add(m, fp, { brush: DAB, scale: 0.45, key: 'torch' }); return m; });
+    const hl = halo(b, [1, 0.5, 0.16]); hl.position.y = 10.6;
+    return { b, fl, hl };
+  }));
+  const front = CX.map((cx) => { const L = new THREE.PointLight(0xff8a3a, 0, 260, 2); L.position.set(cx, 31, 7); g.add(L); return L; });
+  const back = CX.map((cx) => { const L = new THREE.PointLight(0xff8a3a, 0, 120, 2); L.position.set(cx, 25, -5); g.add(L); return L; });
+  // what is shown when: [seconds into the picture, raised on the left, raised on the right]
+  const SEQ = [[0, 0, 0], [13.8, 2, 0], [15.1, 2, 4], [18.5, 0, 0]];
+  [[3, 1], [1, 5], [4, 3], [2, 2], [5, 4], [1, 3], [3, 5], [4, 1], [2, 4], [5, 2], [1, 1]].forEach(([r, c], n) => { SEQ.push([19.4 + n * 2.0, r, c], [19.4 + n * 2.0 + 1.5, 0, 0]); });
+  function update(t, S, u) {
+    const T = t - S.t; let k = 0; while (k + 1 < SEQ.length && T >= SEQ[k + 1][0]) k++;
+    const cur = SEQ[k], was = SEQ[Math.max(0, k - 1)], f = smooth(0, 0.38, T - cur[0]), lit = smooth(0.6, 5, T);
+    torch.forEach((grp, side) => {
+      let up = 0;
+      grp.forEach((o, i) => {
+        const r = lerp(i < was[side + 1] ? 1 : 0, i < cur[side + 1] ? 1 : 0, f); up += r; o.b.position.y = 14.2 + RISE * r;
+        o.fl.forEach((m, j) => { const w = 0.8 + 0.22 * Math.sin(t * (7 + j * 1.7) + i * 2 + side), hgt = (j ? 1.0 : 1.5) * (0.85 + 0.3 * Math.sin(t * (9.3 + j * 2.1) + i + side * 3)); m.scale.set(w * (j ? 0.8 : 1.3) * lit, hgt * lit, w * (j ? 0.8 : 1.3) * lit); m.rotation.y = t * 1.3 + i; m.visible = lit > 0.03; });
+        setHalo(o.hl, 8 + 6 * r, lit * (0.25 + 0.5 * r));
+      });
+      const fk = 0.9 + 0.1 * Math.sin(t * 8.3 + side * 2) + 0.06 * Math.sin(t * 19.1);
+      front[side].intensity = 950 * up * fk * lit; back[side].intensity = (500 + 250 * up) * fk * lit;
+    });
+    return { p: V(lerp(-5, 0, u), lerp(12, 14, u), lerp(96, 78, u)), q: V(0, 23, 0), fov: 31, focus: 86, ground: [0.01, 0.012, 0.022] };
+  }
+  return { g, update };
+};
+
+// ================================ the towers ================================
+// Rolling country by day, a stone tower on the near hill with a beam and two arms on a mast, and another on a far
+// hill that repeats it. Then the same country in the rain, the arms hanging, and poles and wire going by.
+function chappe(parent, k) {
+  const t = new THREE.Group(); parent.add(t);
+  const stone = new THREE.Mesh(boxes([[0, 7 * k, 0, 6.4 * k, 14 * k, 6.4 * k, 0.62, 0.58, 0.5], [0, 14.4 * k, 0, 7.6 * k, 0.8 * k, 7.6 * k, 0.36, 0.3, 0.26],
+    [0, 2.4 * k, 3.25 * k, 1.7 * k, 3.6 * k, 0.2 * k, 0.07, 0.06, 0.05], [0, 10.4 * k, 3.25 * k, 1.3 * k, 1.9 * k, 0.2 * k, 0.07, 0.06, 0.05]]), VC({ roughness: 1 }));
+  t.add(stone); paint(stone, { brush: STONE, scale: 0.55 * k, last: 3 });
+  const wood = M([0.035, 0.03, 0.03], { roughness: 0.7 });
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.75 * k, 10.4 * k, 0.75 * k).translate(0, 19.8 * k, 0), wood); t.add(mast); paint(mast, { brush: PLANK, scale: 0.4 * k, last: 3 });
+  const reg = new THREE.Mesh(new THREE.BoxGeometry(12 * k, 0.95 * k, 0.6 * k), wood); reg.position.set(0, 24.8 * k, 0.75 * k); t.add(reg); paint(reg, { brush: PLANK, scale: 0.4 * k, last: 3 });
+  const ind = [-1, 1].map((sg) => { const m = new THREE.Mesh(new THREE.BoxGeometry(4.9 * k, 0.85 * k, 0.6 * k).translate(2.45 * k, 0, 0), wood); m.position.set(sg * 6 * k, 0, 0.7 * k); reg.add(m); paint(m, { brush: PLANK, scale: 0.4 * k, last: 3 }); return m; });
+  return { t, set: (a, b, c) => { reg.rotation.z = a; ind[0].rotation.z = b; ind[1].rotation.z = c; } };
+}
+BUILD.hills = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const EYE = V(0, 26, 0), U = { uRain: { value: 0 }, uT: { value: 0 } };
+  dome(g, EYE, U, /* glsl */`uniform float uRain, uT;
+    vec3 skyCol(vec3 d) {
+      float y = max(d.y, 0.0); vec2 p = d.xz / (y + 0.14);
+      vec3 day = mix(vec3(0.66, 0.74, 0.84), vec3(0.17, 0.33, 0.7), pow(smoothstep(0.0, 0.6, y), 0.6));
+      float cl = smoothstep(0.45, 0.72, fbm(p * vec2(0.7, 1.9) + vec2(uT * 0.006, 1.0)));
+      day = mix(day, vec3(1.3, 1.2, 1.05), cl * 0.85 * smoothstep(0.01, 0.16, d.y));
+      vec3 wet = mix(vec3(0.36, 0.38, 0.4), vec3(0.17, 0.19, 0.22), smoothstep(0.0, 0.5, y)) * (0.75 + 0.6 * fbm(p * vec2(0.6, 1.6) + vec2(uT * 0.02, 5.0)));
+      return mix(day, wet, uRain);
+    }`);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.5); sun.position.set(-300, 420, 260); g.add(sun, sun.target);
+  const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a5a2a, 0.9); g.add(hemi);
+  const hillMat = VC({ roughness: 1 });
+  const green = (seed) => (x, z) => { const v = 0.8 + 0.4 * fbm(x * 0.04, z * 0.04, seed), o = fbm(x * 0.015 + 7, z * 0.015, seed + 2); return [lerp(0.15, 0.42, o * o) * v, lerp(0.3, 0.36, o) * v, 0.07 * v]; };
+  const ms = [[14, 150, 72, 56, 30, 2.3], [-36, 96, 62, 46, 20, 1.9], [-13, 340, 96, 62, 30, 4], [22, 520, 130, 74, 32, 5.5], [-27, 660, 160, 84, 36, 7], [5, 820, 170, 84, 30, 7.5]]
+    .map(([az, d, rx, rz, h, sc], k) => mound(g, { x: d * Math.sin(az * RAD), z: -d * Math.cos(az * RAD), rx, rz, h, sc, seed: 11 + k * 5, col: green(20 + k), mat: hillMat }));
+  const GU = { uG1: { value: V(0.17, 0.3, 0.07) }, uG2: { value: V(0.4, 0.33, 0.1) }, uG3: { value: V(0.08, 0.17, 0.05) }, uHaze: { value: V(0.6, 0.69, 0.8) }, uCell: { value: 46 }, uFar: { value: 2000 }, uDim: { value: 1 } };
+  plain(g, GU, [[36, 160, 2.8, 5, 16], [160, 420, 5.5, 10, 22], [420, 1150, 12, 0, 30]], -52, 52, (x, z) => !ms.some((m) => m.covers(x, z)));
+  // trees on the fields: dark round heads, a few together
+  const R = mulberry32(1794), leaf = M([0.06, 0.13, 0.04], { roughness: 1 });
+  for (let k = 0; k < 46; k++) {
+    const az = (-48 + 96 * R()) * RAD, d = 80 + 520 * R() * R(), x = d * Math.sin(az), z = -d * Math.cos(az), r = 5 + 5 * R(); if (ms.some((m) => m.covers(x, z))) continue;
+    const tree = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1).scale(1.15, 1.25, 1.15), leaf); tree.position.set(x, r * 1.0, z); g.add(tree); paint(tree, { brush: TURF, scale: 1.2 + d * 0.008, last: 2 });
+  }
+  const near = chappe(ms[0].mesh, 1); near.t.position.y = ms[0].top - 0.6;
+  const far = chappe(ms[2].mesh, 1.15); far.t.position.y = ms[2].top - 0.8;
+  // the wire
+  const pts = Array.from({ length: 17 }, (_, k) => V(-34 + k * 9.5, 0, -34 - k * 54)), pb = [];
+  for (const p of pts) pb.push([p.x, 5.6, p.z, 0.75, 11.2, 0.75, 0.08, 0.06, 0.045], [p.x, 10.2, p.z, 4.4, 0.5, 0.5, 0.08, 0.06, 0.045]);
+  const poles = new THREE.Mesh(boxes(pb), VC({ roughness: 1 })); g.add(poles); paint(poles, { brush: PLANK, scale: 0.6, last: 3 });
+  const wl = []; for (let k = 0; k + 1 < pts.length; k++) for (const dx of [-1.9, 1.9]) wl.push([V(pts[k].x + dx, 10.6, pts[k].z), V(pts[k + 1].x + dx, 10.6, pts[k + 1].z), 0.13]);
+  const wireGeo = ribbons(wl), wires = new THREE.Mesh(wireGeo, M([0.02, 0.02, 0.02], { side: THREE.DoubleSide })); g.add(wires); brush.add(wires, partOf(twoSided(wireGeo)), { brush: PLANK, scale: 0.4, flow: 'fall', turn: 0.1, last: 3 });
+  const VD = dirOf(4, 8);
+  const skyDay = domeMarks(g, EYE, VD, -84, -52, 62, -3, 56, 11), skyWet = domeMarks(g, EYE, VD, -24, -52, 62, -3, 56, 10, { stretch: 2.6 });
+  const dayFog = new THREE.Fog(new THREE.Color(0.56, 0.66, 0.8), 380, 3200), wetFog = new THREE.Fog(new THREE.Color(0.3, 0.32, 0.34), 70, 880);
+  const view = (az, el) => EYE.clone().addScaledVector(dirOf(el, az), 500);
+  const ang = (n, j) => Math.floor(h2(n, j, 17) * (j ? 8 : 4)) * 45 * RAD;
+  const pose = (T, j) => { const n = Math.floor(T / 2.6), f = smooth(0, 0.75, T - n * 2.6); return lerp(ang(n - 1, j), ang(n, j), f); };
+  function update(t, S, u) {
+    const T = t - S.t, rain = S.mode === 'rain';
+    U.uT.value = t; U.uRain.value = rain ? 1 : 0;
+    sun.intensity = rain ? 0.35 : 2.5; hemi.intensity = rain ? 0.75 : 0.9; hemi.color.setRGB(...(rain ? [0.5, 0.53, 0.56] : [0.75, 0.83, 1])); hemi.groundColor.setRGB(...(rain ? [0.12, 0.14, 0.1] : [0.29, 0.35, 0.16]));
+    hillMat.color.setRGB(...(rain ? [0.6, 0.66, 0.6] : [1, 1, 1])); GU.uDim.value = rain ? 0.36 : 1; GU.uHaze.value.set(...(rain ? [0.85, 0.9, 0.95] : [0.6, 0.69, 0.8])); GU.uFar.value = rain ? 330 : 2000;
+    skyDay.visible = !rain; skyWet.visible = rain; poles.visible = wires.visible = rain;
+    if (rain) { near.set(Math.PI / 2, -Math.PI / 2 + 0.12, Math.PI / 2 - 0.1); far.set(Math.PI / 2, -Math.PI / 2, Math.PI / 2); }
+    else { near.set(pose(T + 1, 0), pose(T + 1, 1), pose(T + 1, 2)); far.set(pose(T - 0.3, 0), pose(T - 0.3, 1), pose(T - 0.3, 2)); }
+    if (rain) return { p: EYE, q: view(lerp(9, 5, u), lerp(5, 3.4, u)), fov: lerp(29, 36, u), focus: 150, ground: [0.2, 0.2, 0.19], fog: wetFog };
+    const e = smooth(0.04, 0.96, u);
+    return { p: EYE, q: view(lerp(2, 6, e), lerp(3.4, 5.6, e)), fov: lerp(38, 27, e), focus: 150, ground: [0.34, 0.26, 0.16], fog: dayFog };
+  }
+  return { g, update };
+};
+
+// ================================ the mirror ================================
+// Dry country under a high sun. On a rock ledge, a mirror on a tripod, flashing long and short; a long way off, a peak answers.
+BUILD.desert = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const EYE = V(0, 34, 0), U = { uT: { value: 0 } };
+  dome(g, EYE, U, /* glsl */`uniform float uT;
+    vec3 skyCol(vec3 d) {
+      float y = max(d.y, 0.0); vec2 p = d.xz / (y + 0.2);
+      vec3 c = mix(vec3(0.8, 0.76, 0.68), vec3(0.13, 0.3, 0.72), pow(smoothstep(0.0, 0.55, y), 0.55));
+      float cl = smoothstep(0.55, 0.8, fbm(p * vec2(0.5, 1.6) + vec2(uT * 0.004, 2.0)));
+      return mix(c, vec3(1.25, 1.2, 1.1), cl * 0.6 * smoothstep(0.02, 0.2, d.y));
+    }`);
+  const sun = new THREE.DirectionalLight(0xfff2dc, 2.9); sun.position.set(-260, 480, 300); g.add(sun, sun.target);
+  g.add(new THREE.HemisphereLight(0xcfe0ff, 0x8a5a2a, 0.85));
+  const rockMat = VC({ roughness: 1 });
+  const rock = (seed, c = [0.56, 0.27, 0.12]) => (x, z, y) => { const v = 0.78 + 0.22 * Math.sin(y * 0.85 + 2 * fbm(x * 0.02, z * 0.02, seed)) + 0.25 * (fbm(x * 0.06, z * 0.06, seed + 3) - 0.5); return [c[0] * v, c[1] * v, c[2] * v]; };
+  const mesa = (v) => clamp(v * 3.4, -0.3, 1);
+  const ms = [[-14, 31, 30, 22, 25, 0.9], [-38, 250, 84, 60, 46, 3.6], [24, 360, 110, 70, 60, 4.8], [-10, 600, 150, 80, 50, 7], [40, 640, 120, 80, 66, 7.5]]
+    .map(([az, d, rx, rz, h, sc], k) => mound(g, { x: d * Math.sin(az * RAD), z: -d * Math.cos(az * RAD), rx, rz, h, sc, seed: 41 + k * 5, col: rock(50 + k), mat: rockMat, br: STONE, shape: mesa }));
+  const peak = mound(g, { x: 900 * Math.sin(9 * RAD), z: -900 * Math.cos(9 * RAD), rx: 190, rz: 110, h: 170, sc: 9, seed: 77, col: rock(78, [0.36, 0.3, 0.34]), mat: rockMat, br: STONE });
+  const GU = { uG1: { value: V(0.5, 0.29, 0.12) }, uG2: { value: V(0.42, 0.21, 0.09) }, uG3: { value: V(0.25, 0.21, 0.1) }, uHaze: { value: V(0.72, 0.68, 0.64) }, uCell: { value: 70 }, uFar: { value: 2400 }, uDim: { value: 1 } };
+  plain(g, GU, [[36, 160, 2.8, 5, 16], [160, 420, 5.5, 10, 22], [420, 1150, 12, 0, 30]], -52, 52, (x, z) => !ms.some((m) => m.covers(x, z)) && !peak.covers(x, z), STONE);
+  // the heliograph
+  const L = ms[0], inst = new THREE.Group(); inst.position.set(L.x, L.top - 0.2, L.z); g.add(inst);
+  const wood = M([0.2, 0.12, 0.06], { roughness: 0.7 }), brass = M([0.5, 0.36, 0.12], { roughness: 0.35, metalness: 0.5 });
+  for (let i = 0; i < 3; i++) rod(inst, V(0, 7.3, 0), V(2.9 * Math.cos(i * 2.094 + 0.5), 0, 2.9 * Math.sin(i * 2.094 + 0.5)), 0.17, wood, { brush: PLANK, scale: 0.3, last: 3 });
+  const head = new THREE.Mesh(boxes([[0, 7.5, 0, 0.9, 0.6, 0.9], [0, 8.0, 0, 4.4, 0.22, 0.4], [-1.5, 8.5, 0, 0.2, 1.0, 0.2], [1.7, 8.6, 0, 0.16, 1.2, 0.16], [1.7, 9.5, 0, 0.9, 0.9, 0.1]]), brass); inst.add(head); paint(head, { brush: METAL, scale: 0.3, last: 3 });
+  const mirror = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.3, 0.14), GLOW([0.4, 0.5, 0.7])); mirror.position.set(-1.5, 10.1, 0); inst.add(mirror); paint(mirror, { brush: DAB, scale: 0.4, last: 3 });
+  const mh = halo(inst, [1, 0.96, 0.85]); mh.position.copy(mirror.position);
+  const crate = new THREE.Mesh(boxes([[5.5, 0.9, -1.5, 3, 1.8, 2, 0.3, 0.2, 0.1], [-5, 0.5, 2, 2.4, 1, 1.6, 0.42, 0.4, 0.33]]), VC({ roughness: 1 })); inst.add(crate); paint(crate, { brush: PLANK, scale: 0.4, last: 3 });
+  const fl = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 8), GLOW([0, 0, 0])); fl.position.set(peak.x, peak.top + 2, peak.z); g.add(fl); paint(fl, { brush: DAB, scale: 2.4, last: 3 });
+  const fh = halo(g, [1, 0.96, 0.85]); fh.position.copy(fl.position);
+  domeMarks(g, EYE, dirOf(3, 0), -84, -52, 52, -22, 56, 11);
+  const fog = new THREE.Fog(new THREE.Color(0.7, 0.67, 0.64), 420, 3400);
+  const send = morse('.-.. .. --. .... -', 0.21), answer = morse('--- -.-', 0.21);
+  const view = (az, el) => EYE.clone().addScaledVector(dirOf(el, az), 500), look = V(0, 0, 0);
+  function update(t, S, u) {
+    const T = t - S.t; U.uT.value = t;
+    const a = T < 9.6 || T > 14.2 ? send(T < 9.6 ? T - 1.0 : T - 14.4) : 0, b = T > 10.2 && T < 14 ? answer(T - 10.4) : 0;
+    mirror.lookAt(look.copy(EYE).setY(40)); mirror.material.color.setRGB(0.36 + 13 * a, 0.46 + 12.6 * a, 0.66 + 11 * a); setHalo(mh, 17, 0.95 * a);
+    fl.material.color.setRGB(0.3 + 13 * b, 0.28 + 12.6 * b, 0.33 + 11 * b); fl.visible = b > 0.02; setHalo(fh, 56, 0.9 * b);
+    return { p: V(lerp(0, 3, u), 34, 0), q: view(lerp(-4, -1.5, u), lerp(-1.6, -1.0, u)), fov: lerp(37, 33.5, u), focus: 36, ground: [0.36, 0.25, 0.15], fog };
+  }
+  return { g, update };
+};
+
+// ================================ the photophone ================================
+// Rooftops in the sun. A mirror on the near parapet throws a beam across the street to a window; the beam carries
+// a voice (it trembles). Then a cloud comes over.
+BUILD.street = () => {
+  const g = new THREE.Group(); scene.add(g);
+  const EYE = V(0, 32, 70), U = { uT: { value: 0 }, uCloud: { value: 0 } };
+  dome(g, EYE, U, /* glsl */`uniform float uT, uCloud;
+    vec3 skyCol(vec3 d) {
+      float y = max(d.y, 0.0); vec2 p = d.xz / (y + 0.16);
+      vec3 c = mix(vec3(0.72, 0.76, 0.8), vec3(0.16, 0.33, 0.72), pow(smoothstep(0.0, 0.55, y), 0.6));
+      float cl = smoothstep(0.42, 0.7, fbm(p * vec2(0.8, 1.8) + vec2(uT * 0.01, 4.0)));
+      c = mix(c, vec3(1.3, 1.24, 1.12), cl * 0.9 * smoothstep(0.01, 0.15, d.y));
+      vec3 over = vec3(0.46, 0.47, 0.5) * (0.7 + 0.6 * fbm(p * vec2(0.5, 1.3) + vec2(uT * 0.03, 8.0)));
+      return mix(c, over, uCloud);
+    }`);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.6); sun.position.set(-260, 420, 330); g.add(sun, sun.target);
+  const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x554a40, 0.85); g.add(hemi);
+  const pave = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1400).rotateX(-Math.PI / 2), M([0.2, 0.19, 0.17], { roughness: 1 })); pave.position.z = -400; g.add(pave); paint(pave, { brush: STONE, scale: 8, last: 2 });
+  const R = mulberry32(1880), brickM = VC({ roughness: 0.95 }), glassM = VC({ roughness: 0.3 });
+  const BRICK = [[0.44, 0.15, 0.09], [0.5, 0.2, 0.11], [0.36, 0.13, 0.09], [0.52, 0.4, 0.26], [0.4, 0.37, 0.33]];
+  const LAB = V(34, 33, -134);
+  [[-42, 2.6, 26], [-100, 3.6, 28], [-150, 4.6, 30], [-212, 6, 30], [-290, 7.5, 34], [-380, 9, 36]].forEach(([z, sc, dep], row) => {
+    const bb = [], ww = [];
+    for (let x = -260 - 20 * R(); x < 260;) {
+      const lab = row === 2 && x < 26 && x + 30 > 26, w = lab ? 30 : 13 + 11 * R(), hh = lab ? 44 : 14 + 16 * R() + row * 2.5, c = BRICK[Math.floor(R() * BRICK.length)], v = 0.8 + 0.35 * R(), cx = x + w / 2, zf = z + dep / 2;
+      bb.push([cx, hh / 2, z, w - 0.4, hh, dep, c[0] * v, c[1] * v, c[2] * v], [cx, hh + 0.5, zf + 0.3, w - 0.2, 1.0, 0.9, 0.5 * v, 0.46 * v, 0.4 * v], [cx - w * 0.25, hh + 2.6, z, 2.2, 5.2, 2.2, 0.3 * v, 0.12 * v, 0.08 * v]);
+      if (R() < 0.6) bb.push([cx + w * 0.3, hh + 2, z - 3, 2, 4, 2, 0.3 * v, 0.12 * v, 0.08 * v]);
+      const nc = Math.max(2, Math.round(w / 5)), nr = Math.max(2, Math.floor((hh - 5) / 6.4));
+      for (let i = 0; i < nc; i++) for (let j = 0; j < nr; j++) { const wx = cx + (i - (nc - 1) / 2) * (w / nc), wy = 6.5 + j * 6.4; if (lab && Math.abs(wx - LAB.x) < 3 && Math.abs(wy - LAB.y) < 4) continue; ww.push([wx, wy, zf + 0.1, 1.8, 3.3, 0.3, 0.05, 0.065, 0.09], [wx, wy - 1.9, zf + 0.25, 2.3, 0.4, 0.5, 0.5, 0.47, 0.42]); }
+      x += w;
+    }
+    const m = new THREE.Mesh(boxes(bb), brickM); g.add(m); paint(m, { brush: WALL, scale: sc, last: 2 }); paint(m, { brush: WALL, scale: sc * 1.8, first: 3 });
+    const wm = new THREE.Mesh(boxes(ww), glassM); g.add(wm); paint(wm, { brush: METAL, scale: sc * 0.6, last: 3 });
+  });
+  // the roof we stand on
+  const roof = new THREE.Mesh(boxes([[-6, 10.5, 58, 150, 21, 50, 0.3, 0.33, 0.32], [-6, 22, 33.6, 150, 2.2, 1.4, 0.44, 0.16, 0.1], [30, 27, 46, 5.5, 12, 5.5, 0.36, 0.13, 0.09], [30, 33.4, 46, 6.5, 0.8, 6.5, 0.5, 0.46, 0.4], [-48, 26, 50, 5, 10, 5, 0.36, 0.13, 0.09]]), brickM); g.add(roof);
+  paint(roof, { brush: WALL, scale: 2.2, last: 2 }); paint(roof, { brush: WALL, scale: 3.6, first: 3 });
+  // the transmitter: a stand, a speaking tube, a mirror
+  const brass = M([0.5, 0.36, 0.12], { roughness: 0.35, metalness: 0.5 }), wood = M([0.2, 0.12, 0.06], { roughness: 0.7 });
+  const MIR = V(-15, 28.6, 33.6), tx = new THREE.Group(); tx.position.set(MIR.x, 23.1, MIR.z); g.add(tx);
+  for (let i = 0; i < 3; i++) rod(tx, V(0, 4.6, 0), V(1.7 * Math.cos(i * 2.094 + 0.3), 0, 0.5 * Math.sin(i * 2.094 + 0.3)), 0.14, wood, { brush: PLANK, scale: 0.25, last: 3 });
+  const mirror = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.16, 20).rotateX(Math.PI / 2), GLOW([0.5, 0.6, 0.75])); mirror.position.set(0, 5.5, 0); tx.add(mirror); paint(mirror, { brush: DAB, scale: 0.35, last: 3 });
+  const mh = halo(tx, [1, 0.95, 0.8]); mh.position.set(0, 5.5, 0.3);
+  // the receiver in the laboratory window: a dark opening and a silvered dish
+  const win = new THREE.Mesh(boxes([[LAB.x, LAB.y, LAB.z - 0.6, 5.6, 7.4, 0.4, 0.02, 0.02, 0.025], [LAB.x, LAB.y - 4, LAB.z + 0.5, 6.6, 0.6, 1.4, 0.5, 0.47, 0.42]]), VC({ roughness: 1 })); g.add(win); paint(win, { brush: WALL, scale: 0.8, last: 3 });
+  const dish = new THREE.Mesh(lathe([[0.1, 0], [1.0, 0.12], [1.9, 0.5], [2.6, 1.1]], 20).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: new THREE.Color(0.75, 0.75, 0.72), roughness: 0.25, metalness: 0.7, side: THREE.DoubleSide })); dish.position.set(LAB.x, LAB.y, LAB.z - 0.2); g.add(dish); paint(dish, { brush: METAL, scale: 0.6, last: 3 });
+  const dh = halo(g, [1, 0.95, 0.8]); dh.position.set(LAB.x, LAB.y, LAB.z + 1.2);
+  const beamGeo = ribbons([[MIR.clone().setZ(MIR.z - 0.4), LAB.clone().setZ(LAB.z + 1), 0.4, 1.1]]), beam = new THREE.Mesh(beamGeo, ADD([0, 0, 0])); g.add(beam);
+  brush.add(beam, partOf(twoSided(beamGeo)), { brush: DAB, scale: 0.9, flow: 'fall', turn: 0.08, stretch: 2.4, last: 3 });
+  // far off, the dome on the hill
+  const cap = new THREE.Group(); cap.position.set(-250, 0, -760); g.add(cap);
+  const white = M([0.8, 0.78, 0.72], { roughness: 0.8 });
+  const capBase = new THREE.Mesh(boxes([[0, 22, 0, 230, 44, 60], [0, 50, 0, 70, 14, 50]]), white); cap.add(capBase); paint(capBase, { brush: WALL, scale: 8, last: 2 });
+  const capDome = new THREE.Mesh(lathe([[27, 56], [27, 84], [29, 85], [28, 90], [25, 104], [18, 116], [9, 124], [5, 126], [5, 138], [6.5, 139], [3, 146], [0.2, 150]], 28), white); cap.add(capDome); paint(capDome, { brush: WALL, scale: 7, last: 2 });
+  domeMarks(g, EYE, dirOf(4, 0), -84, -52, 52, -3, 56, 11);
+  const fog = new THREE.Fog(new THREE.Color(0.62, 0.68, 0.76), 320, 2600);
+  function update(t, S, u) {
+    const T = t - S.t, c = smooth(19.3, 20.7, T); U.uT.value = t; U.uCloud.value = c;
+    sun.intensity = lerp(2.6, 0.4, c); hemi.intensity = lerp(0.85, 1.0, c); hemi.color.setRGB(lerp(0.75, 0.55, c), lerp(0.83, 0.57, c), lerp(1, 0.6, c));
+    const voice = 0.72 + 0.28 * Math.sin(t * 13.1) * Math.sin(t * 3.3 + 1), k = (1 - c) * smooth(1.2, 2.8, T) * voice;
+    beam.material.color.setRGB(1.5 * k, 1.3 * k, 0.8 * k); beam.visible = k > 0.01;
+    mirror.material.color.setRGB(0.4 + 12 * k, 0.48 + 11.4 * k, 0.6 + 9.5 * k); setHalo(mh, 8, 0.8 * k); setHalo(dh, 14, 0.8 * k);
+    fog.color.setRGB(lerp(0.62, 0.42, c), lerp(0.68, 0.44, c), lerp(0.76, 0.47, c));
+    return { p: V(lerp(-3, 4, u), lerp(34, 32.5, u), lerp(82, 68, u)), q: V(12, 28, -60), fov: 36, focus: 115, ground: [0.32, 0.25, 0.18], fog };
+  }
+  return { g, update };
+};
+
+// ---- the film: what is where at t ---------------------------------------------------------------
+/** How much of each pass is laid. A drawing has no block-in: the paper shows between the marks, and where there are none. */
+function laidAt(t, s) {
+  const u = t - SHOTS[s].t;
+  const mode = SHOTS[s].mode;
+  if (mode === 'paper') return [0, 1, 2, 3, 4].map((L) => (L === 0 ? 0 : smooth(1.2 + (L - 1) * 1.8, 4.6 + (L - 1) * 1.8, u)));   // the drawing is made while it is spoken of
+  if (mode === 'sun') return [0, 1, 1, 1, 1];
+  return [0, 1, 2, 3, 4].map((L) => smooth(-0.25 + L * 0.3, 0.3 + L * 0.34, u));
+}
+let lastT = null;
+const tmp = new THREE.Vector3();
+function at(t, show) {
+  const dt = lastT === null || t < lastT || t - lastT > 0.5 ? 1 / 24 : t - lastT; lastT = t;
+  const s = shotAt(t), S = SHOTS[s], t0 = S.t, t1 = s + 1 < SHOTS.length ? SHOTS[s + 1].t : DUR, u = (t - t0) / (t1 - t0);
+  const st = S.draw ? DRAW : OIL;
+  if (st !== styleNow) { brush.setStyle(st); styleNow = st; }
+  const set = need(S.set);
+  for (const k in SETS) SETS[k].g.visible = SETS[k] === set;
+  const cam = set.update(t, S, u);
+  camera.fov = cam.fov; camera.updateProjectionMatrix();
+  camera.position.copy(cam.p); camera.lookAt(cam.q); camera.updateMatrixWorld();
+  scene.fog = cam.fog || null;
+  brush.uniforms.uFocus.value = cam.focus;
+  if (cam.gazeAt) { tmp.copy(cam.gazeAt).project(camera); brush.setGaze(tmp.x, tmp.y - (cam.gazeDrop || 0), ...cam.gaze); } else brush.setGaze(0, 0.05, 0.95, 0.95);
+  brush.setGround(cam.ground || null);
+  brush.setLaid(laidAt(t, s));
+  brush.tick(dt);
+  brush.render(show || 'paint');
+}
+
+// ---- playing it, or painting one frame ------------------------------------------------
+const $ = (id) => document.getElementById(id);
+let playing = !still, clock = +(q.get('t') || 0), prev = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+  if (playing) { clock = (clock + dt) % DUR; $('scrub').value = clock; }
+  at(clock);
+  $('when').textContent = `${clock.toFixed(1).padStart(5)} s · ${SHOTS[shotAt(clock)].name}`;
+  requestAnimationFrame(frame);
+}
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'pause' : 'play'; };
+$('scrub').oninput = (e) => { clock = +e.target.value; };
+addEventListener('resize', () => { if (FIXED) return; renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+if (!still) requestAnimationFrame(frame);
+/** For the harness: the frame at t seconds. */
+window.markAt = (t, show) => { at(t, show); return { t, shot: SHOTS[shotAt(t)].name, marks: brush.stats.total, carriers: brush.stats.carriers }; };
+window.brushAt = window.markAt;
+window.mark = { brush, camera, scene, at, DUR, SHOTS, SETS };
+window.markReady = true; window.brushReady = true;
+  </script>
+</body>
+</html>

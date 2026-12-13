@@ -1,0 +1,55 @@
+{
+  "title": "Why the Internet Is Still a Signal Fire",
+  "voice": "af_heart",
+  "speed": 0.94,
+  "lines": [
+    { "id": "a1", "t": 1.2, "text": "This video reached you as flashes of light." },
+    { "id": "a2", "t": 4.3, "text": "Somewhere between the server and your screen, it was a laser, blinking down a thread of glass about as thin as a hair. On, off, billions of times a second." },
+    { "id": "a3", "t": 14.8, "text": "It is the fastest way anyone has found to send a message." },
+    { "id": "a4", "t": 19.3, "text": "It is also the oldest. The idea is at least three thousand years old, and it began as a fire on a hill." },
+
+    { "id": "b1", "t": 33.8, "text": "In 458 BC, the playwright Aeschylus opened a tragedy with a watchman on a palace roof. He has spent a year up there, staring into the dark, waiting for one light.", "say": "In four fifty-eight B C, the playwright Aeschylus opened a tragedy with a watchman on a palace roof. He has spent a year up there, staring into the dark, waiting for one light." },
+    { "id": "b2", "t": 45.4, "text": "Then it comes. Troy has fallen, hundreds of miles away across the sea, and the news crosses in a single night: a fire on Mount Ida, answered by a fire on the island of Lemnos, then Mount Athos, then peak after peak, all the way home to Argos." },
+    { "id": "b3", "t": 62.9, "text": "It's a story. But nobody in the audience found the idea strange. Beacon chains were ordinary. Along China's frontier walls, the watchtowers used smoke by day and fire by night." },
+    { "id": "b4", "t": 75.8, "text": "And every one of them had the same weakness. A beacon can say exactly one thing: the thing you agreed on in advance. Fire, or no fire." },
+
+    { "id": "c1", "t": 86.5, "text": "Around 150 BC, the Greek historian Polybius wrote down a way around that.", "say": "Around one fifty B C, the Greek historian Polybius wrote down a way around that." },
+    { "id": "c2", "t": 92.6, "text": "Lay the alphabet out in a grid, five rows of five. Then stand two sets of torches on a wall. Raise two on the left, and four on the right: second row, fourth letter." },
+    { "id": "c3", "t": 104.3, "text": "Now a fire can spell. Any word, any message, nothing agreed in advance." },
+    { "id": "c4", "t": 109.9, "text": "It was slow, and it needed a clear night. But look at what it does. It turns writing into numbers, and sends the numbers as light. Your phone does the same thing." },
+
+    { "id": "d1", "t": 121.3, "text": "For most of the next two thousand years, that is roughly where things stayed. Then, in 1794, revolutionary France built towers.", "say": "For most of the next two thousand years, that is roughly where things stayed. Then, in seventeen ninety-four, revolutionary France built towers." },
+    { "id": "d2", "t": 131.2, "text": "Each one carried wooden arms on a mast, set at different angles for different signals, and each was watched through a telescope from the next hill." },
+    { "id": "d3", "t": 140.3, "text": "That summer, news of a victory on the northern frontier reached Paris from Lille, about a hundred and forty miles, in under an hour. A rider needed a day.", "say": "That summer, news of a victory on the northern frontier reached Paris from Leel, about a hundred and forty miles, in under an hour. A rider needed a day." },
+    { "id": "d4", "t": 150.7, "text": "The machine needed a name. They called it the telegraph: the far writer." },
+
+    { "id": "e1", "t": 156.7, "text": "Others simply borrowed the sun. A heliograph is a mirror on a tripod, tilted to flash long and short." },
+    { "id": "e2", "t": 164.3, "text": "In 1894, American army signalmen flashed messages between two mountain tops a hundred and eighty-three miles apart, using mirrors eight inches across.", "say": "In eighteen ninety-four, American army signalmen flashed messages between two mountain tops a hundred and eighty-three miles apart, using mirrors eight inches across." },
+
+    { "id": "f1", "t": 176.7, "text": "At sea, light took on names. Every lighthouse flashes its own rhythm, so a sailor can tell which one it is, and from that, where the ship is." },
+    { "id": "f2", "t": 186.0, "text": "And warships talked with shuttered lamps. Some still do, when a radio would give them away." },
+
+    { "id": "g1", "t": 193.2, "text": "In 1880, Alexander Graham Bell went further. He sent his own voice across the rooftops of Washington, on a beam of sunlight.", "say": "In eighteen eighty, Alexander Graham Bell went further. He sent his own voice across the rooftops of Washington, on a beam of sunlight." },
+    { "id": "g2", "t": 202.5, "text": "He called it the photophone, and said it was the greatest invention he had ever made. Greater than the telephone." },
+    { "id": "g3", "t": 209.9, "text": "Almost nobody wanted one. A passing cloud ended the call." },
+
+    { "id": "h1", "t": 215.5, "text": "That was light's trouble all along. Fog, rain, night, the curve of the earth. And by then there was a rival that minded none of them: electricity, in a copper wire." },
+    { "id": "h2", "t": 226.8, "text": "The towers came down. For a hundred years, sending messages by light was the old way of doing it." },
+
+    { "id": "i1", "t": 234.9, "text": "Then, in 1966, an engineer named Charles Kao asked a simple question. What if the light never had to cross the air at all?", "say": "Then, in nineteen sixty-six, an engineer named Charles Kow asked a simple question. What if the light never had to cross the air at all?" },
+    { "id": "i2", "t": 244.6, "text": "Send it down a strand of glass instead. The glass of the day was hopeless: a beam was all but gone in twenty metres. Kao argued that the fault was dirt, not glass. Purify it, and light would run for miles.", "say": "Send it down a strand of glass instead. The glass of the day was hopeless: a beam was all but gone in twenty metres. Kow argued that the fault was dirt, not glass. Purify it, and light would run for miles." },
+    { "id": "i3", "t": 259.1, "text": "Four years later, a glassmaker proved him right. And in 1988, the first fibre cable crossed the Atlantic.", "say": "Four years later, a glassmaker proved him right. And in nineteen eighty-eight, the first fiber cable crossed the Atlantic." },
+    { "id": "i4", "t": 267.3, "text": "Today nearly six hundred cables lie on the sea floor, and they carry almost everything that crosses an ocean: more than ninety-seven percent of it." },
+    { "id": "i5", "t": 277.0, "text": "Inside each one is a laser, flashing. In its simplest form, the code is this: light on for one, light off for zero." },
+    { "id": "i6", "t": 285.4, "text": "The watchman's signal, billions of times a second." },
+
+    { "id": "j1", "t": 290.1, "text": "The machines at either end are made with light as well." },
+    { "id": "j2", "t": 294.0, "text": "A chip's circuits are printed. Ultraviolet light shines through a stencil of the pattern, a lens shrinks it, and it lands on silicon. Layer after layer, that builds billions of switches." },
+    { "id": "j3", "t": 307.0, "text": "And each switch can say exactly one thing. On, or off." },
+
+    { "id": "k1", "t": 312.2, "text": "So the signal fire was never replaced. It got smaller, and faster, and moved indoors." },
+    { "id": "k2", "t": 320.0, "text": "There is one more place the same idea has always lived, and it is the plainest of all: a drawing." },
+    { "id": "k3", "t": 327.0, "text": "To draw the sun on white paper, you can't draw the sun. You mark everything that isn't the sun, and leave the paper alone." },
+    { "id": "k4", "t": 335.4, "text": "A mark, and no mark. A fire, and the dark around it. Everything we have ever said across a distance is made of those two things." }
+  ]
+}
