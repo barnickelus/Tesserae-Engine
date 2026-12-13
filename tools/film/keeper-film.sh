@@ -12,7 +12,7 @@ mkdir -p "$WORK"
 [ -f "$WORK/title.png" ] || node "$HERE/keeper-cards.mjs" "$WORK"
 END=162
 # card, fade-in start, fade-in length, fade-out start, fade-out length
-CARDS=("title 3.0 1.5 9.0 1.6" "e1 12.6 1.1 19.4 1.3" "e2 31.4 1.1 37.2 1.3" "e3 43.2 1.1 52.6 1.3" "e4 60.6 1.1 69.6 1.3"
+CARDS=("title 0.6 1.0 4.4 1.4" "e1 12.6 1.1 19.4 1.3" "e2 31.4 1.1 37.2 1.3" "e3 43.2 1.1 52.6 1.3" "e4 60.6 1.1 69.6 1.3"
   "e5 94.3 0.9 98.2 1.2" "e6 103.6 1.1 111.2 1.3" "e7 121.6 1.1 130.6 1.3" "e8 137.2 1.1 144.4 1.3" "e9 147.0 1.1 152.2 1.3" "end 155.2 1.3 160.2 1.2")
 INPUTS=(); FILTER="[0:v]fps=24,tpad=stop_mode=clone:stop_duration=4,format=yuv444p[v0];"; i=0
 for c in "${CARDS[@]}"; do
