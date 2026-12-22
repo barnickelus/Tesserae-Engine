@@ -609,7 +609,7 @@ BUILD.chip = () => {
     glows.forEach((p, k) => { p.intensity = 260 * (0.6 + 0.4 * (h2(k, Math.floor(t / 1.7 + k * 0.37), 9) > 0.4 ? 1 : 0.25)); });
     for (const S of sigs) { const w = ((S.ph + t * S.sp) % 150 + 150) % 150 - 75; S.m.position.set(S.along ? w : S.line, 0.6, S.along ? S.line : w); S.hl.position.copy(S.m.position); setHalo(S.hl, 4.5, 0.8); }
     const p = V(lerp(-62, -47, u), lerp(17, 13.5, u), lerp(74, 59, u)), eye = V(-10, 6, 14);
-    return { p, q: V(4, 0, -6), fov: 38, focus: p.distanceTo(eye), gazeAt: eye, gaze: [0.45, 0.5], aperture: 0.26, ground: [0.012, 0.012, 0.022], fog };
+    return { p, q: V(4, 0, -6), fov: 38, focus: p.distanceTo(eye), gazeAt: eye, gaze: [0.45, 0.5], aperture: 0.75, ground: [0.012, 0.012, 0.022], fog };
   }
   return { g, update };
 };
@@ -682,7 +682,7 @@ BUILD.fibre = () => {
       // The opening: the eye rides the cable a little way off and the lens is focused there, so the bed
       // and the far water go soft and the sharpest paint in the picture is the thing the film is about.
       const eye = curve.getPointAt(lerp(0.085, 0.125, e));
-      return { p, q: V(6, 0, -70), fov: 44, focus: p.distanceTo(eye), gazeAt: eye, gaze: [0.5, 0.55], aperture: 0.22, ground: [0.004, 0.014, 0.036], fog: seaFog };
+      return { p, q: V(6, 0, -70), fov: 44, focus: p.distanceTo(eye), gazeAt: eye, gaze: [0.5, 0.55], aperture: 0.6, ground: [0.004, 0.014, 0.036], fog: seaFog };
     }
     // the strand: light goes in at 11 s; it is gone in a few spans, until the glass is made clean (21.7 s)
     const I0 = smooth(11.0, 11.7, T), lam = 0.13 + 9 * smooth(21.7, 24.8, T) ** 2;
