@@ -26,7 +26,9 @@ ffmpeg -hide_banner -loglevel error -y -i "$WORK/voice.wav" -i "$WORK/score.wav"
   -map "[a]" -t $END -c:a pcm_s16le "$WORK/mix.wav"
 [ -n "${SOUND_ONLY:-}" ] && exit 0
 # ---- the picture: each card is read only for as long as it shows, and moved to its place on the clock
-DARK=${DARK:-'between(t,0,125.7)+between(t,175.8,192.4)+between(t,233.9,318.8)'}
+# The ends of each stretch fall between the two video frames a painted frame is held for, so the grade never
+# changes in the middle of one: that would flicker on the last frame before a cut.
+DARK=${DARK:-'between(t,0,125.73)+between(t,175.8,192.31)+between(t,233.9,318.8)'}
 GRADE="curves=master='0/0 0.06/0.10 0.18/0.29 0.35/0.47 0.65/0.72 1/1':enable='$DARK',eq=saturation=1.22:enable='$DARK',deband=1thr=0.010:2thr=0.010:3thr=0.010:range=20:blur=1:enable='$DARK'"
 [ -n "${NOGRADE:-}" ] && GRADE="null"
 INPUTS=(); FILTER="[0:v]fps=24,tpad=stop_mode=clone:stop_duration=8,$GRADE,format=yuv444p[v0];"; i=0
