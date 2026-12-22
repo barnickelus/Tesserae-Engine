@@ -7,6 +7,10 @@
 # film's clock); the lettering (beacon-cards.mjs) and the score (beacon-score.mjs) are made here if it does not
 # hold them yet. The voice is evened out and brought up; the score sits under it and ducks further while it
 # speaks; the mix is then limited. VOICE, SCORE (dB), GAIN (dB) and LIMIT set the levels.
+# The night pictures are graded before the lettering goes on: the darks are lifted off the floor so a phone in
+# daylight still shows them, the colour is opened a little, and the flat water is debanded so the lift does not
+# bring up the block pattern of the frame files. The daylight pictures (the towers, the mirror, the rooftops,
+# the rain) and the drawing on white paper are left as they were painted. DARK lists the stretches graded.
 set -euo pipefail
 FRAMES=$(cd "$1" && pwd); OUT=$2; WORK=$3; HERE=$(cd "$(dirname "$0")" && pwd); END=357
 mkdir -p "$WORK/cards"
@@ -16,13 +20,16 @@ mkdir -p "$WORK/cards"
 # ---- the sound
 ffmpeg -hide_banner -loglevel error -y -i "$WORK/voice.wav" -i "$WORK/score.wav" -filter_complex "
   [0:a]aresample=48000,highpass=f=70,acompressor=threshold=-24dB:ratio=3:attack=6:release=140:makeup=1,volume=${VOICE:-6}dB,aformat=channel_layouts=stereo,apad=whole_dur=$END,asplit[vo][key];
-  [1:a]volume=${SCORE:--7}dB[sc];
-  [sc][key]sidechaincompress=threshold=0.02:ratio=5:attack=40:release=700[mu];
+  [1:a]volume=${SCORE:--5}dB[sc];
+  [sc][key]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=700[mu];
   [vo][mu]amix=inputs=2:normalize=0:duration=longest,volume=${GAIN:-0}dB,alimiter=limit=${LIMIT:-0.7}:attack=4:release=120:level=disabled,afade=t=out:st=$((END - 3)):d=3[a]" \
   -map "[a]" -t $END -c:a pcm_s16le "$WORK/mix.wav"
 [ -n "${SOUND_ONLY:-}" ] && exit 0
 # ---- the picture: each card is read only for as long as it shows, and moved to its place on the clock
-INPUTS=(); FILTER="[0:v]fps=24,tpad=stop_mode=clone:stop_duration=8,format=yuv444p[v0];"; i=0
+DARK=${DARK:-'between(t,0,125.7)+between(t,175.8,192.4)+between(t,233.9,318.8)'}
+GRADE="curves=master='0/0 0.06/0.10 0.18/0.29 0.35/0.47 0.65/0.72 1/1':enable='$DARK',eq=saturation=1.22:enable='$DARK',deband=1thr=0.010:2thr=0.010:3thr=0.010:range=20:blur=1:enable='$DARK'"
+[ -n "${NOGRADE:-}" ] && GRADE="null"
+INPUTS=(); FILTER="[0:v]fps=24,tpad=stop_mode=clone:stop_duration=8,$GRADE,format=yuv444p[v0];"; i=0
 while read -r name t0 din t1 dout; do
   [ -n "$name" ] || continue
   i=$((i + 1)); len=$(echo "$t1 + $dout - $t0" | bc)

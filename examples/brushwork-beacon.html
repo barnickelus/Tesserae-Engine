@@ -502,8 +502,9 @@ const MASK = (() => {
 BUILD.mask = () => {
   const g = new THREE.Group(); scene.add(g);
   const dark = M([0.05, 0.05, 0.065], { roughness: 0.55, metalness: 0.4 });
-  g.add(new THREE.HemisphereLight(0x2a2a55, 0x000000, 1.0));
-  const rim = new THREE.DirectionalLight(0x6a5a4a, 0.7); rim.position.set(-60, 40, 60); g.add(rim, rim.target);
+  g.add(new THREE.HemisphereLight(0x3c3c72, 0x08080f, 2.5));
+  const rim = new THREE.DirectionalLight(0x7d6a54, 1.7); rim.position.set(-60, 40, 60); g.add(rim, rim.target);
+  const fill = new THREE.DirectionalLight(0x5566a0, 0.9); fill.position.set(70, 30, -40); g.add(fill, fill.target);
   // the room: a drum of dark wall round it and a floor, to carry the glow
   const wallGeo = new THREE.CylinderGeometry(125, 125, 170, 48, 6, true); { const N = wallGeo.getAttribute('normal'); for (let i = 0; i < N.count; i++) N.setXYZ(i, -N.getX(i), 0, -N.getZ(i)); }
   const wall = new THREE.Mesh(wallGeo, M([0.03, 0.026, 0.05], { side: THREE.BackSide })); wall.position.y = 60; g.add(wall);
@@ -553,7 +554,7 @@ BUILD.mask = () => {
     on *= 0.92 + 0.08 * Math.sin(t * 31);
     waf.position.x = (2 - pos) * PITCH;
     src.material.color.setRGB(0.25 + 9 * on, 0.18 + 7 * on, 0.5 + 14 * on); setHalo(srcHalo, 26, 0.1 + 0.9 * on);
-    srcLight.intensity = 1100 + 5200 * on; dieLight.intensity = 900 * on; setHalo(dieHalo, 20, 0.7 * on);
+    srcLight.intensity = 2100 + 5200 * on; dieLight.intensity = 900 * on; setHalo(dieHalo, 20, 0.7 * on);
     holes.material.color.setRGB(0.05 + 2.6 * on, 0.03 + 1.8 * on, 0.1 + 5 * on);
     cone.material.color.setRGB(0.1 * on, 0.055 * on, 0.24 * on); env1.material.color.setRGB(0.028 * on, 0.016 * on, 0.075 * on); env2.material.color.setRGB(0.07 * on, 0.04 * on, 0.17 * on);
     threads.material.color.setRGB(1.5 * on, 0.95 * on, 3.2 * on); threads.visible = on > 0.01;
